@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { extendedFingers, handNumber, StableCount } from './fingers';
+import { extendedFingers, fingerMaskWorld, handNumber, StableCount } from './fingers';
 import { defaultPinchParams, type Landmark } from './pinch';
 
 /** 做一隻手：手腕在 (0.5, 0.9)，手指往上伸；extended 決定哪幾根伸直 */
@@ -101,4 +101,34 @@ test('數手指用等比座標：4:3 相機裡橫放的手也數得對', () => {
     y: 0.5 - (q.x - 0.5) * aspect,
   }));
   expect(extendedFingers(sideways, aspect)).toBe(2);
+});
+
+/** 3D 的手：每根手指 MCP、PIP、TIP；伸直＝三點一直線往 −z（朝鏡頭），彎＝在 PIP 折 90° */
+function worldHand(extended: boolean[]): Landmark[] {
+  const w: Landmark[] = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
+  const fingers: [tip: number, pip: number, mcp: number][] = [
+    [8, 6, 5],
+    [12, 10, 9],
+    [16, 14, 13],
+    [20, 18, 17],
+  ];
+  fingers.forEach(([tip, pip, mcp], k) => {
+    const x = k * 0.02;
+    w[mcp] = { x, y: 0, z: 0 };
+    w[pip] = { x, y: 0, z: -0.04 };
+    // 伸直：繼續朝鏡頭；彎：往下折
+    w[tip] = extended[k] ? { x, y: 0, z: -0.07 } : { x, y: 0.03, z: -0.04 };
+  });
+  return w;
+}
+
+test('手指朝鏡頭：2D 看不出來，3D 關節角度判斷得出伸直', () => {
+  const world = worldHand([true, true, false, false]);
+  expect(fingerMaskWorld(world, 140)).toEqual([true, true, false, false]);
+  expect(fingerMaskWorld(world.slice(0, 10), 140)).toBeNull();
+  // handNumber 有 world 就用角度
+  const p = defaultPinchParams;
+  const flat = hand([false, false, false, false]); // 2D 看起來是握拳
+  expect(handNumber(flat, p)).toBe(0);
+  expect(handNumber(flat, p, 1, world)).toBe(2);
 });

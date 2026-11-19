@@ -25,6 +25,8 @@ export type PinchParams = {
   xSpan: number;
   /** 拇指尖離食指根多遠（÷ 手掌大小）算拇指張開 */
   thumbOut: number;
+  /** 手指第二指節（PIP）的夾角大於這個（度）算伸直（有 3D 關節點時用） */
+  straightDeg: number;
 };
 
 export const defaultPinchParams: PinchParams = {
@@ -34,6 +36,7 @@ export const defaultPinchParams: PinchParams = {
   xFrom: 0.05,
   xSpan: 0.6,
   thumbOut: 0.65,
+  straightDeg: 140,
 };
 
 /** 兩點距離；aspect = 相機畫面寬 ÷ 高，把 x 換成跟 y 同一個單位 */
@@ -116,4 +119,26 @@ export function palmCenter(lm: Landmark[]): { x: number; y: number } | null {
     y += q.y;
   }
   return { x: 1 - x / PALM.length, y: y / PALM.length };
+}
+
+/** 直向範圍的上下限（相機畫面高的比例） */
+export const REACH_MIN = 0.45;
+export const REACH_MAX = 0.9;
+
+/**
+ * 直向範圍自動算：讓手實際移動 1 公分，橫向和直向對到一樣多的螢幕像素。
+ * 推導：橫向增益 = screenW / (xSpan × camW)，直向增益 = screenH / (reach × camH)，
+ * 兩者相等 → reach = xSpan × (camW / camH) × (screenH / screenW)。
+ * scale 是面板上的倍率（1 = 剛好一樣），最後夾在 REACH_MIN..REACH_MAX。
+ */
+export function autoReach(
+  xSpan: number,
+  camAspect: number,
+  screenW: number,
+  screenH: number,
+  scale = 1,
+): number {
+  if (screenW <= 0 || screenH <= 0 || camAspect <= 0) return defaultPinchParams.reach;
+  const r = xSpan * camAspect * (screenH / screenW) * scale;
+  return Math.max(REACH_MIN, Math.min(REACH_MAX, r));
 }

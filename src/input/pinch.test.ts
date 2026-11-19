@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import {
+  autoReach,
   cursorFrom,
   defaultPinchParams,
   grabPoint,
@@ -93,4 +94,18 @@ test('palm center is mirrored', () => {
   expect(c?.y).toBeCloseTo((0.8 + 0.6 + 0.4 * 3) / 5);
   lm[17] = { x: 0.9, y: 0.4 };
   expect(palmCenter(lm)?.x).toBeCloseTo(1 - (0.5 * 4 + 0.9) / 5);
+});
+
+test('直向範圍自動算：4:3 相機配 16:9 螢幕、橫向 60% → 約 45%，橫直手感一樣', () => {
+  const r = autoReach(0.6, 4 / 3, 1600, 900);
+  expect(r).toBeCloseTo(0.45);
+  // 橫向增益 = 螢幕寬 ÷ (xSpan × 相機寬)；直向增益 = 螢幕高 ÷ (reach × 相機高)（相機 640×480）
+  const gx = 1600 / (0.6 * 640);
+  const gy = 900 / (r * 480);
+  expect(gy).toBeCloseTo(gx);
+  // 倍率、上下限
+  expect(autoReach(0.6, 4 / 3, 1600, 900, 1.5)).toBeCloseTo(0.675);
+  expect(autoReach(0.6, 4 / 3, 1600, 900, 0.5)).toBeCloseTo(0.45);
+  expect(autoReach(0.6, 4 / 3, 900, 1600)).toBeCloseTo(0.9);
+  expect(autoReach(0.6, 4 / 3, 0, 0)).toBeCloseTo(defaultPinchParams.reach);
 });

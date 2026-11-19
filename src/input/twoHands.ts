@@ -21,8 +21,11 @@ import {
 
 export type Side = 'left' | 'right';
 
-/** 一個偵測結果；label 是使用者的哪隻手（已經照「左右對調」翻過），不知道是 null */
-export type Detection = { lm: Landmark[]; label: Side | null };
+/**
+ * 一個偵測結果：lm = 畫面上的關節點（0..1）；world = 3D 關節點（公尺，數手指用，可沒有）；
+ * label 是使用者的哪隻手（已經照「左右對調」翻過），不知道是 null。
+ */
+export type Detection = { lm: Landmark[]; world?: Landmark[]; label: Side | null };
 
 export type HandSide = {
   /** 看到（含寬限期） */
@@ -190,7 +193,7 @@ export class TwoHands {
       if (s.pinched) s.pinchVotes = 0;
     }
     s.ratio = ratio;
-    s.fingers = handNumber(lm, p, ctx.aspect);
+    s.fingers = handNumber(lm, p, ctx.aspect, det.world);
     const g = grabPoint(lm);
     if (g) {
       s.grabX = g.x;

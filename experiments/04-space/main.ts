@@ -16,7 +16,7 @@ import { PlantWither, WitherClock } from '../../src/growth/wither';
 import { StableCount } from '../../src/input/fingers';
 import { GrabSpin } from '../../src/input/grabSpin';
 import { HandTracker } from '../../src/input/hand';
-import { screenFromGrab } from '../../src/input/pinch';
+import { autoReach, defaultPinchParams, screenFromGrab } from '../../src/input/pinch';
 import {
   type Backdrop,
   backdropFromFile,
@@ -54,7 +54,16 @@ const state: State = {
   view: { autoRotate: false, rotateSpeed: 0.6, fog: 0.08, shadow: 0.22 },
   sound: { enabled: true, volume: 0.8, engine: 'botanica', botanica: freshBotanicaParams() },
   bg: { choice: BG_PAPER },
-  hand: { swap: false },
+  hand: {
+    swap: false,
+    down: defaultPinchParams.down,
+    up: defaultPinchParams.up,
+    xSpan: defaultPinchParams.xSpan,
+    reachScale: 1,
+    detect: 0.5,
+    presence: 0.5,
+    track: 0.5,
+  },
 };
 const ui = { palette: 0, color: 0, auto: false, autoNext: 0, hand: false };
 const penParams = { ...defaultPenParams };
@@ -380,8 +389,25 @@ function liftHandStroke(nowMs: number) {
   liftDraw(at.x, at.y);
 }
 
+/** 面板上的手勢設定套到追蹤器（每格呼叫，很便宜） */
+function applyHandSettings() {
+  const h = state.hand;
+  const p = hand.params;
+  hand.swap = h.swap;
+  p.down = h.down;
+  p.up = Math.max(h.up, h.down + 0.05); // 放開門檻一定要比捏下大，否則會一直抖
+  p.xSpan = h.xSpan;
+  p.xFrom = Math.max(0, Math.min(0.05, 1 - h.xSpan));
+  p.reach = autoReach(h.xSpan, hand.aspect, window.innerWidth, window.innerHeight, h.reachScale);
+  hand.setConfidence({ detect: h.detect, presence: h.presence, track: h.track });
+}
+
 async function toggleHand() {
-  if (hand.running) {
+  if (hand.starting) {
+    // 載入中再按一次 = 取消
+    hand.stop();
+    status('');
+  } else if (hand.running) {
     liftHandStroke(performance.now());
     hand.stop();
     grabSpin.stop();
@@ -393,20 +419,26 @@ async function toggleHand() {
     handUI.preview.hidden = true;
     status('');
   } else {
-    status('開啟攝影機、載入手勢模型中…（第一次要連網，約幾秒）');
+    status('開啟攝影機、載入手勢模型中…（第一次要連網，約幾秒；再按一次「手」取消）');
+    applyHandSettings();
+    const pending = hand.start();
+    ui.hand = true;
+    panel.refresh();
     try {
-      await hand.start();
-      handUI.preview.hidden = false;
-      status(
-        '兩隻手：左手捏＝下筆、鬆開＝收筆；右手捏住拖＝轉畫面；右手比 1、2、3、4 半秒＝換植物，比六（拇指小指）＝丁香',
-      );
-      setTimeout(() => status(''), 6000);
+      await pending;
+      if (hand.running) {
+        handUI.preview.hidden = false;
+        status(
+          `兩隻手：左手捏＝下筆、鬆開＝收筆；右手捏住拖＝轉畫面；右手比 1、2、3、4 半秒＝換植物，比六（拇指小指）＝丁香${hand.delegate === 'CPU' ? '（這台用 CPU 跑手勢，可能比較慢）' : ''}`,
+        );
+        setTimeout(() => status(''), 6000);
+      }
     } catch (err) {
       console.error(err);
       status(err instanceof Error ? err.message : String(err));
     }
   }
-  ui.hand = hand.running;
+  ui.hand = hand.running || hand.starting;
   panel.refresh();
 }
 
@@ -451,7 +483,7 @@ hand.onFrame = (t: number) => {
 /** 每個畫面格：放開後的慣性、游標、左手筆尖（補點過，60 / 120Hz 都平順） */
 function stepHand(now: number, dtMs: number) {
   if (!hand.running) return;
-  hand.swap = state.hand.swap;
+  applyHandSettings();
   hand.poll(now);
   const L = hand.left;
   const R = hand.right;
