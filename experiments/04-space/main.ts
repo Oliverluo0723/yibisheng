@@ -16,6 +16,7 @@ import { PlantWither, WitherClock } from '../../src/growth/wither';
 import { StableCount } from '../../src/input/fingers';
 import { GrabSpin } from '../../src/input/grabSpin';
 import { HandTracker } from '../../src/input/hand';
+import { screenFromGrab } from '../../src/input/pinch';
 import {
   type Backdrop,
   backdropFromFile,
@@ -363,16 +364,30 @@ document.body.append(handUI.pen, handUI.grab, handUI.preview);
 /** 右手捏住拖曳轉畫面，放開有慣性 */
 const grabSpin = new GrabSpin();
 
-/** 手畫的那一筆還沒收：收在左手最後的位置 */
-function liftHandStroke() {
-  if (drawing?.byHand && !drawing.lifted) liftDraw(hand.left.x, hand.left.y);
+/** 左手的筆尖（平滑、補點過；正在放開時停在張開前）換成螢幕像素 */
+function leftPen(nowMs: number): { x: number; y: number } | null {
+  const g = hand.motion.left.pen(nowMs);
+  return g ? screenFromGrab(g.x, g.y, window.innerWidth, window.innerHeight, hand.params) : null;
+}
+
+/** 手畫的那一筆還沒收：收在放開前停住的位置（沒有就用現在的筆尖） */
+function liftHandStroke(nowMs: number) {
+  if (!drawing?.byHand || drawing.lifted) return;
+  const g = hand.motion.left.liftPoint ?? hand.motion.left.pen(nowMs);
+  const at = g
+    ? screenFromGrab(g.x, g.y, window.innerWidth, window.innerHeight, hand.params)
+    : { x: mouseX, y: mouseY };
+  liftDraw(at.x, at.y);
 }
 
 async function toggleHand() {
   if (hand.running) {
-    liftHandStroke();
+    liftHandStroke(performance.now());
     hand.stop();
     grabSpin.stop();
+    leftWasPinched = false;
+    pendingSpin.yaw = 0;
+    pendingSpin.pitch = 0;
     handUI.pen.hidden = true;
     handUI.grab.hidden = true;
     handUI.preview.hidden = true;
@@ -397,57 +412,73 @@ async function toggleHand() {
 
 /** 右手比 1、2、3、4、六換植物：同一個數字連續比半秒才切，避免手指移動時誤切 */
 const fingerVote = new StableCount(500);
+/** 上一格影像左手捏著沒（判斷下筆、收筆） */
+let leftWasPinched = false;
+/** 右手在影像回呼裡拖出來、還沒套到鏡頭上的轉動 */
+const pendingSpin = { yaw: 0, pitch: 0 };
 
-/** 每幀：左手當滑鼠（捏＝按下），右手捏住拖曳轉畫面、比數字換植物 */
-function stepHand(now: number, dtMs: number) {
-  if (!hand.running) return;
-  hand.swap = state.hand.swap;
-  const wasPinched = hand.left.pinched;
-  const fresh = hand.update(now, window.innerWidth, window.innerHeight);
+/**
+ * 每算完一格影像：左手捏下＝下筆、放開（或不見超過寬限期）＝收筆；右手拖了多少、比了什麼數字。
+ * 在這裡做而不是在畫面格裡，相機比畫面快時也不會漏掉。
+ */
+hand.onFrame = (t: number) => {
   const L = hand.left;
   const R = hand.right;
-
-  // 右手：有新影像才算拖了多少；每格都跑放開後的慣性
-  let yaw = 0;
-  let pitch = 0;
-  if (fresh) {
-    const s = grabSpin.frame(R.seen && R.pinched, R.grabX, R.grabY, now);
-    yaw += s.yaw;
-    pitch += s.pitch;
-  }
-  const c = grabSpin.coast(dtMs);
-  yaw += c.yaw;
-  pitch += c.pitch;
-  if (yaw !== 0 || pitch !== 0) orbitBy(yaw, pitch);
-  if (grabSpin.active) lastInteract = now;
-
+  // 右手：用平滑過的抓點算拖了多少
+  const g = hand.motion.right.latest ?? { x: R.grabX, y: R.grabY };
+  const s = grabSpin.frame(R.seen && R.pinched, g.x, g.y, t);
+  pendingSpin.yaw += s.yaw;
+  pendingSpin.pitch += s.pitch;
   // 右手比數字（捏著、寬限期裡不數）：1–4 → 前四種；六 → 第五種（丁香）；5（張開手掌）不換
-  const n = fingerVote.update(R.seen && !R.held && !R.pinched ? R.fingers : null, now);
+  const n = fingerVote.update(R.seen && !R.held && !R.pinched ? R.fingers : null, t);
   const kind = n === 6 ? 4 : n !== null ? n - 1 : null;
   if (kind !== null && kind < SPECIES.length && state.species.kind !== kind) {
     state.species.kind = kind;
     renderHud();
     panel.refresh();
   }
-
-  // 游標
-  handUI.pen.hidden = !L.seen;
-  handUI.pen.classList.toggle('down', L.pinched);
-  handUI.pen.style.transform = `translate(${L.x}px, ${L.y}px)`;
-  handUI.grab.hidden = !R.seen;
-  handUI.grab.classList.toggle('down', R.pinched);
-  handUI.grab.style.transform = `translate(${R.grabX * window.innerWidth}px, ${R.grabY * window.innerHeight}px)`;
-
-  // 左手：捏＝下筆、放開（或不見超過寬限期）＝收筆
-  if (L.pinched && !wasPinched) {
-    if (beginDraw(L.x, L.y, true)) {
-      mouseX = L.x;
-      mouseY = L.y;
+  // 左手
+  if (L.pinched && !leftWasPinched) {
+    const at = leftPen(t);
+    if (at && beginDraw(at.x, at.y, true)) {
+      mouseX = at.x;
+      mouseY = at.y;
     }
-  } else if (!L.pinched && wasPinched) liftHandStroke();
-  if (L.seen && drawing?.byHand && !drawing.lifted) {
-    mouseX = L.x;
-    mouseY = L.y;
+  } else if (!L.pinched && leftWasPinched) liftHandStroke(t);
+  leftWasPinched = L.pinched;
+};
+
+/** 每個畫面格：放開後的慣性、游標、左手筆尖（補點過，60 / 120Hz 都平順） */
+function stepHand(now: number, dtMs: number) {
+  if (!hand.running) return;
+  hand.swap = state.hand.swap;
+  hand.poll(now);
+  const L = hand.left;
+  const R = hand.right;
+
+  const c = grabSpin.coast(dtMs);
+  const yaw = pendingSpin.yaw + c.yaw;
+  const pitch = pendingSpin.pitch + c.pitch;
+  pendingSpin.yaw = 0;
+  pendingSpin.pitch = 0;
+  if (yaw !== 0 || pitch !== 0) orbitBy(yaw, pitch);
+  if (grabSpin.active) lastInteract = now;
+
+  // 游標：跟平滑後的值走
+  const pen = leftPen(now);
+  handUI.pen.hidden = !L.seen || !pen;
+  handUI.pen.classList.toggle('down', L.pinched);
+  if (pen) handUI.pen.style.transform = `translate(${pen.x}px, ${pen.y}px)`;
+  const rg = hand.motion.right.at(now);
+  handUI.grab.hidden = !R.seen || !rg;
+  handUI.grab.classList.toggle('down', R.pinched);
+  if (rg)
+    handUI.grab.style.transform = `translate(${rg.x * window.innerWidth}px, ${rg.y * window.innerHeight}px)`;
+
+  // 左手在畫：筆尖當滑鼠
+  if (pen && L.seen && drawing?.byHand && !drawing.lifted) {
+    mouseX = pen.x;
+    mouseY = pen.y;
   }
 }
 

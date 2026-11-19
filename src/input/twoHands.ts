@@ -11,7 +11,6 @@
  */
 import { handNumber } from './fingers';
 import {
-  cursorFrom,
   grabPoint,
   type Landmark,
   nextPinched,
@@ -37,9 +36,6 @@ export type HandSide = {
   /** 抓點：拇指尖和食指尖的中點，鏡像後 0..1 */
   grabX: number;
   grabY: number;
-  /** 筆尖的螢幕座標（左手用 cursorFrom 的範圍） */
-  x: number;
-  y: number;
   /** 比的數字（見 handNumber）；寬限期裡、沒看到是 null */
   fingers: number | null;
 };
@@ -70,8 +66,6 @@ const fresh = (): Track => ({
   ratio: null,
   grabX: 0.5,
   grabY: 0.5,
-  x: 0,
-  y: 0,
   fingers: null,
   palmX: 0.5,
   palmY: 0.5,
@@ -82,9 +76,6 @@ const fresh = (): Track => ({
 
 export type FrameContext = {
   aspect: number;
-  /** 螢幕寬高（px） */
-  w: number;
-  h: number;
   params: PinchParams;
 };
 
@@ -182,7 +173,7 @@ export class TwoHands {
         return;
       }
       if (s.seen || s.held) {
-        const keep = { x: s.x, y: s.y, grabX: s.grabX, grabY: s.grabY };
+        const keep = { grabX: s.grabX, grabY: s.grabY };
         Object.assign(s, fresh(), keep);
       }
       return;
@@ -204,11 +195,6 @@ export class TwoHands {
     if (g) {
       s.grabX = g.x;
       s.grabY = g.y;
-    }
-    const at = cursorFrom(lm, ctx.w, ctx.h, p);
-    if (at) {
-      s.x = at.x;
-      s.y = at.y;
     }
     const pc = palmCenter(lm);
     if (pc) {

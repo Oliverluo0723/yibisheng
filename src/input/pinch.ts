@@ -89,14 +89,18 @@ export function grabPoint(lm: Landmark[]): { x: number; y: number } | null {
 }
 
 /**
- * 筆尖位置：抓點放大到整個螢幕。橫向用 [xFrom, xFrom + xSpan]，直向用中間 reach。回傳螢幕像素。
+ * 筆尖位置：抓點放大到整個螢幕（見 screenFromGrab）。回傳螢幕像素。
  */
 export function cursorFrom(lm: Landmark[], w: number, h: number, p: PinchParams) {
   const g = grabPoint(lm);
-  if (!g) return null;
+  return g ? screenFromGrab(g.x, g.y, w, h, p) : null;
+}
+
+/** 抓點（鏡像後 0..1）換成筆尖的螢幕像素：橫向 [xFrom, xFrom + xSpan]、直向中間 reach，超出截在邊上 */
+export function screenFromGrab(gx: number, gy: number, w: number, h: number, p: PinchParams) {
   const my = (1 - p.reach) / 2;
   const clamp = (v: number) => Math.max(0, Math.min(1, v));
-  return { x: clamp((g.x - p.xFrom) / p.xSpan) * w, y: clamp((g.y - my) / p.reach) * h };
+  return { x: clamp((gx - p.xFrom) / p.xSpan) * w, y: clamp((gy - my) / p.reach) * h };
 }
 
 const PALM = [0, 5, 9, 13, 17];

@@ -9,7 +9,7 @@ import {
   TwoHands,
 } from './twoHands';
 
-const ctx: FrameContext = { aspect: 1, w: 1000, h: 500, params: defaultPinchParams };
+const ctx: FrameContext = { aspect: 1, params: defaultPinchParams };
 
 /**
  * 假手：手掌中心大約在相機座標 (cx, 0.6)（鏡像後是 1 − cx）；gap = 拇指尖到食指尖的距離。
@@ -99,10 +99,10 @@ test('漏偵測幾格不斷筆：寬限期內維持捏著，超過才放開', ()
 test('不見之後位置留著（收筆要用）', () => {
   const h = new TwoHands();
   h.update([L(PINCH)], 0, ctx);
-  const x = h.left.x;
+  const x = h.left.grabX;
   h.update([], 1000, ctx);
   expect(h.left.seen).toBe(false);
-  expect(h.left.x).toBe(x);
+  expect(h.left.grabX).toBe(x);
 });
 
 test('標籤閃一格不換手：已經在追的手靠位置延續', () => {
