@@ -118,36 +118,7 @@
       #heat .num { font-variant-numeric: tabular-nums; min-width: 2.6em; text-align: left; letter-spacing: 0; }
       #heat.burst .fill { background: var(--hud); }
       #heat.burst .num { color: var(--hud); font-weight: 600; }
-      /* 手勢：左手筆尖的圈圈（捏下去變實心）、右手的抓點圈，與右下角的鏡像小畫面 */
-      .hand-cursor {
-        position: fixed;
-        left: -11px;
-        top: -11px;
-        width: 22px;
-        height: 22px;
-        border-radius: 50%;
-        border: 2px solid var(--hud);
-        pointer-events: none;
-        z-index: 30;
-        transition: background 0.1s, width 0.1s, height 0.1s;
-      }
-      .hand-cursor.down { background: var(--hud); }
-      /* 右手（轉）：虛線圈；抓住時變粗的實線圈 */
-      .hand-cursor.grab { left: -18px; top: -18px; width: 36px; height: 36px; border-style: dashed; }
-      .hand-cursor.grab.down { background: none; border-style: solid; border-width: 4px; }
-      .hand-cursor[hidden] { display: none; }
-      .hand-preview {
-        position: fixed;
-        right: 16px;
-        bottom: 16px;
-        width: 160px;
-        border-radius: 10px;
-        transform: scaleX(-1);
-        opacity: 0.75;
-        z-index: 18;
-        pointer-events: none;
-      }
-      .hand-preview[hidden] { display: none; }
+      /* 手勢的游標與鏡像小畫面：樣式在 src/input/handControls.ts */
     </style>
   </head>
   <body>

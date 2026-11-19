@@ -13,10 +13,8 @@ import {
 import { hashString, mulberry32 } from '../../src/growth/rng';
 import { planGrass, planLilac, planLily, planStock } from '../../src/growth/species3d';
 import { PlantWither, WitherClock } from '../../src/growth/wither';
-import { StableCount } from '../../src/input/fingers';
-import { GrabSpin } from '../../src/input/grabSpin';
-import { HandTracker } from '../../src/input/hand';
-import { autoReach, defaultPinchParams, screenFromGrab } from '../../src/input/pinch';
+import { GRAB_PITCH, GRAB_YAW } from '../../src/input/grabSpin';
+import { defaultHandSettings, HandControls } from '../../src/input/handControls';
 import {
   type Backdrop,
   backdropFromFile,
@@ -54,16 +52,7 @@ const state: State = {
   view: { autoRotate: false, rotateSpeed: 0.6, fog: 0.08, shadow: 0.22 },
   sound: { enabled: true, volume: 0.8, engine: 'botanica', botanica: freshBotanicaParams() },
   bg: { choice: BG_PAPER },
-  hand: {
-    swap: false,
-    down: defaultPinchParams.down,
-    up: defaultPinchParams.up,
-    xSpan: defaultPinchParams.xSpan,
-    reachScale: 1,
-    detect: 0.5,
-    presence: 0.5,
-    track: 0.5,
-  },
+  hand: defaultHandSettings(),
 };
 const ui = { palette: 0, color: 0, auto: false, autoNext: 0, hand: false };
 const penParams = { ...defaultPenParams };
@@ -355,160 +344,50 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (e.button === 0) liftDraw(e.clientX, e.clientY);
 });
 
-// ---------- 手勢：左手捏＝畫，右手捏住拖＝轉 ----------
-const hand = new HandTracker();
-const handUI = {
-  /** 左手（畫）：捏下去變實心 */
-  pen: Object.assign(document.createElement('div'), { className: 'hand-cursor' }),
-  /** 右手（轉）：虛線圈，抓住時變粗實線 */
-  grab: Object.assign(document.createElement('div'), { className: 'hand-cursor grab' }),
-  preview: hand.video,
-};
-handUI.pen.hidden = true;
-handUI.grab.hidden = true;
-handUI.preview.className = 'hand-preview';
-handUI.preview.hidden = true;
-document.body.append(handUI.pen, handUI.grab, handUI.preview);
-
-/** 右手捏住拖曳轉畫面，放開有慣性 */
-const grabSpin = new GrabSpin();
-
-/** 左手的筆尖（平滑、補點過；正在放開時停在張開前）換成螢幕像素 */
-function leftPen(nowMs: number): { x: number; y: number } | null {
-  const g = hand.motion.left.pen(nowMs);
-  return g ? screenFromGrab(g.x, g.y, window.innerWidth, window.innerHeight, hand.params) : null;
-}
-
-/** 手畫的那一筆還沒收：收在放開前停住的位置（沒有就用現在的筆尖） */
-function liftHandStroke(nowMs: number) {
-  if (!drawing?.byHand || drawing.lifted) return;
-  const g = hand.motion.left.liftPoint ?? hand.motion.left.pen(nowMs);
-  const at = g
-    ? screenFromGrab(g.x, g.y, window.innerWidth, window.innerHeight, hand.params)
-    : { x: mouseX, y: mouseY };
-  liftDraw(at.x, at.y);
-}
-
-/** 面板上的手勢設定套到追蹤器（每格呼叫，很便宜） */
-function applyHandSettings() {
-  const h = state.hand;
-  const p = hand.params;
-  hand.swap = h.swap;
-  p.down = h.down;
-  p.up = Math.max(h.up, h.down + 0.05); // 放開門檻一定要比捏下大，否則會一直抖
-  p.xSpan = h.xSpan;
-  p.xFrom = Math.max(0, Math.min(0.05, 1 - h.xSpan));
-  p.reach = autoReach(h.xSpan, hand.aspect, window.innerWidth, window.innerHeight, h.reachScale);
-  hand.setConfidence({ detect: h.detect, presence: h.presence, track: h.track });
-}
+// ---------- 手勢：左手捏＝畫，右手捏住拖＝轉（流程在 src/input/handControls.ts，三頁共用） ----------
+const hand = new HandControls({
+  settings: state.hand,
+  penDown: (x, y) => {
+    const ok = beginDraw(x, y, true);
+    if (ok) {
+      mouseX = x;
+      mouseY = y;
+    }
+    return ok;
+  },
+  penUp: (x, y) => {
+    if (drawing?.byHand && !drawing.lifted) liftDraw(x, y);
+  },
+  // 像撥地球儀：手往右拉，植物正面往右走
+  grab: (yaw, pitch) => orbitBy(yaw, pitch),
+  grabGain: { x: -GRAB_YAW, y: GRAB_PITCH },
+  // 1–4 → 前四種；六 → 第五種（丁香）
+  number: (n) => {
+    const kind = n === 6 ? 4 : n - 1;
+    if (kind >= 0 && kind < SPECIES.length && state.species.kind !== kind) {
+      state.species.kind = kind;
+      renderHud();
+      panel.refresh();
+    }
+  },
+  status,
+  help: '兩隻手：左手捏＝下筆、鬆開＝收筆；右手捏住拖＝轉畫面；右手比 1、2、3、4 半秒＝換植物，比六（拇指小指）＝丁香',
+});
 
 async function toggleHand() {
-  if (hand.starting) {
-    // 載入中再按一次 = 取消
-    hand.stop();
-    status('');
-  } else if (hand.running) {
-    liftHandStroke(performance.now());
-    hand.stop();
-    grabSpin.stop();
-    leftWasPinched = false;
-    pendingSpin.yaw = 0;
-    pendingSpin.pitch = 0;
-    handUI.pen.hidden = true;
-    handUI.grab.hidden = true;
-    handUI.preview.hidden = true;
-    status('');
-  } else {
-    status('開啟攝影機、載入手勢模型中…（第一次要連網，約幾秒；再按一次「手」取消）');
-    applyHandSettings();
-    const pending = hand.start();
-    ui.hand = true;
-    panel.refresh();
-    try {
-      await pending;
-      if (hand.running) {
-        handUI.preview.hidden = false;
-        status(
-          `兩隻手：左手捏＝下筆、鬆開＝收筆；右手捏住拖＝轉畫面；右手比 1、2、3、4 半秒＝換植物，比六（拇指小指）＝丁香${hand.delegate === 'CPU' ? '（這台用 CPU 跑手勢，可能比較慢）' : ''}`,
-        );
-        setTimeout(() => status(''), 6000);
-      }
-    } catch (err) {
-      console.error(err);
-      status(err instanceof Error ? err.message : String(err));
-    }
-  }
-  ui.hand = hand.running || hand.starting;
+  const p = hand.toggle();
+  ui.hand = hand.active;
+  panel.refresh();
+  await p;
+  ui.hand = hand.active;
   panel.refresh();
 }
 
-/** 右手比 1、2、3、4、六換植物：同一個數字連續比半秒才切，避免手指移動時誤切 */
-const fingerVote = new StableCount(500);
-/** 上一格影像左手捏著沒（判斷下筆、收筆） */
-let leftWasPinched = false;
-/** 右手在影像回呼裡拖出來、還沒套到鏡頭上的轉動 */
-const pendingSpin = { yaw: 0, pitch: 0 };
-
-/**
- * 每算完一格影像：左手捏下＝下筆、放開（或不見超過寬限期）＝收筆；右手拖了多少、比了什麼數字。
- * 在這裡做而不是在畫面格裡，相機比畫面快時也不會漏掉。
- */
-hand.onFrame = (t: number) => {
-  const L = hand.left;
-  const R = hand.right;
-  // 右手：用平滑過的抓點算拖了多少
-  const g = hand.motion.right.latest ?? { x: R.grabX, y: R.grabY };
-  const s = grabSpin.frame(R.seen && R.pinched, g.x, g.y, t);
-  pendingSpin.yaw += s.yaw;
-  pendingSpin.pitch += s.pitch;
-  // 右手比數字（捏著、寬限期裡不數）：1–4 → 前四種；六 → 第五種（丁香）；5（張開手掌）不換
-  const n = fingerVote.update(R.seen && !R.held && !R.pinched ? R.fingers : null, t);
-  const kind = n === 6 ? 4 : n !== null ? n - 1 : null;
-  if (kind !== null && kind < SPECIES.length && state.species.kind !== kind) {
-    state.species.kind = kind;
-    renderHud();
-    panel.refresh();
-  }
-  // 左手
-  if (L.pinched && !leftWasPinched) {
-    const at = leftPen(t);
-    if (at && beginDraw(at.x, at.y, true)) {
-      mouseX = at.x;
-      mouseY = at.y;
-    }
-  } else if (!L.pinched && leftWasPinched) liftHandStroke(t);
-  leftWasPinched = L.pinched;
-};
-
-/** 每個畫面格：放開後的慣性、游標、左手筆尖（補點過，60 / 120Hz 都平順） */
+/** 每個畫面格：慣性、游標；左手在畫時筆尖當滑鼠 */
 function stepHand(now: number, dtMs: number) {
-  if (!hand.running) return;
-  applyHandSettings();
-  hand.poll(now);
-  const L = hand.left;
-  const R = hand.right;
-
-  const c = grabSpin.coast(dtMs);
-  const yaw = pendingSpin.yaw + c.yaw;
-  const pitch = pendingSpin.pitch + c.pitch;
-  pendingSpin.yaw = 0;
-  pendingSpin.pitch = 0;
-  if (yaw !== 0 || pitch !== 0) orbitBy(yaw, pitch);
-  if (grabSpin.active) lastInteract = now;
-
-  // 游標：跟平滑後的值走
-  const pen = leftPen(now);
-  handUI.pen.hidden = !L.seen || !pen;
-  handUI.pen.classList.toggle('down', L.pinched);
-  if (pen) handUI.pen.style.transform = `translate(${pen.x}px, ${pen.y}px)`;
-  const rg = hand.motion.right.at(now);
-  handUI.grab.hidden = !R.seen || !rg;
-  handUI.grab.classList.toggle('down', R.pinched);
-  if (rg)
-    handUI.grab.style.transform = `translate(${rg.x * window.innerWidth}px, ${rg.y * window.innerHeight}px)`;
-
-  // 左手在畫：筆尖當滑鼠
-  if (pen && L.seen && drawing?.byHand && !drawing.lifted) {
+  const pen = hand.step(now, dtMs);
+  if (hand.spinning) lastInteract = now;
+  if (pen && drawing?.byHand && !drawing.lifted) {
     mouseX = pen.x;
     mouseY = pen.y;
   }

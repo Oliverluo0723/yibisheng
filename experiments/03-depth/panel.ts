@@ -1,6 +1,7 @@
 import type { Brush } from '../../src/brushes';
 import type { PenParams } from '../../src/brushes/pen';
 import type { GrowthParams } from '../../src/growth/types';
+import { type HandSettings, handSettingsUI } from '../../src/input/handControls';
 import type { BackdropParams } from '../../src/render/backdrop';
 import type { DepthParams } from '../../src/render/parallax';
 import {
@@ -33,10 +34,18 @@ export type Actions = {
   selectBackground(choice: string): void;
   backgroundThumbs(): Thumb[];
   openFile(file: File): void;
+  /** 開關攝影機手勢（載入中再按＝取消） */
+  toggleHand(): void;
 };
 
 /** 卡片：深、押花、景（預設開）；長、尖、聲（收在圓鈕）。 */
-export function createPanel(s: State, brush: Brush, pen: PenParams, actions: Actions) {
+export function createPanel(
+  s: State,
+  brush: Brush,
+  pen: PenParams,
+  hand: HandSettings,
+  actions: Actions,
+) {
   const changed = () => actions.onChange();
   const look = () => actions.onDepthLook();
 
@@ -155,12 +164,28 @@ export function createPanel(s: State, brush: Brush, pen: PenParams, actions: Act
   toggle(soundPanel, '分枝時發聲', s.sound, 'enabled', changed);
   slider(soundPanel, '音量', s.sound, 'volume', 0, 1, 0.01, changed);
 
-  const panels = [depthPanel, brushPanel, bgPanel, growPanel, penPanel, soundPanel];
+  // ---------- 手勢 ----------
+  const handPanel = new Panel({
+    id: 'd3-hand',
+    title: '手勢',
+    sub: '左手捏＝畫，右手捏住拖＝看景深',
+    right: 808,
+    y: 300,
+    open: false,
+  });
+  handSettingsUI(handPanel, hand, changed);
+
+  const panels = [depthPanel, brushPanel, bgPanel, growPanel, penPanel, soundPanel, handPanel];
   const dock = new Dock({ left: 16, top: 58 });
   for (const panel of panels) dock.add(panel);
   dock.action('復原', 'Z', () => actions.undo());
   dock.action('存圖', 'S', () => actions.save());
   dock.action('清空', 'C', () => actions.clear());
+  dock.action(
+    '手',
+    '攝影機手勢：左手捏＝下筆、鬆開＝收筆；右手捏住拖＝看景深；右手比 1–4、六＝選層（影像只在瀏覽器裡處理）',
+    () => actions.toggleHand(),
+  );
   window.addEventListener('resize', () => {
     for (const panel of panels) panel.clamp();
   });

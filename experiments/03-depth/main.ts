@@ -9,6 +9,7 @@ import { BranchingPlant } from '../../src/growth/branching';
 import { randomizeGrowth } from '../../src/growth/randomize';
 import { hashString, mulberry32 } from '../../src/growth/rng';
 import { defaultGrowthParams } from '../../src/growth/types';
+import { defaultHandSettings, HandControls } from '../../src/input/handControls';
 import {
   type Backdrop,
   backdropFromFile,
@@ -346,7 +347,8 @@ new p5((p: p5) => {
   }
 
   const save = () => p.saveCanvas(`03-景深-${Date.now()}`, 'png');
-  const panel = createPanel(state, brush, penParams, {
+  const handSettings = defaultHandSettings();
+  const panel = createPanel(state, brush, penParams, handSettings, {
     onChange: () => {
       engine.setVolume(state.sound.volume);
       renderHud();
@@ -359,7 +361,49 @@ new p5((p: p5) => {
     selectBackground: (c) => void selectBackground(c),
     backgroundThumbs,
     openFile: (f) => void useFile(f),
+    toggleHand: () => void hand.toggle(),
   });
+
+  // ---------- 手勢：左手捏＝畫；右手捏住拖＝看景深；右手比 1–4、六＝選層（流程在 src/input/handControls.ts） ----------
+  /** 這一筆是左手畫的：筆尖跟著手走，滑鼠別搶 */
+  let byHand = false;
+  /** 左手筆尖（螢幕 px），每格更新 */
+  let handPen: { x: number; y: number } | null = null;
+  /** 手勢開著時，視角看哪裡（−1..1，取代滑鼠位置）；右手拖它，放開停在那裡 */
+  const look = { x: 0, y: 0 };
+  const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
+  const hand = new HandControls({
+    settings: handSettings,
+    penDown: (x, y) => {
+      byHand = true;
+      handPen = { x, y };
+      beginStroke(x, y);
+      return true;
+    },
+    penUp: (x, y) => {
+      if (byHand) endStroke(x, y);
+    },
+    // 像抓住畫面拖：手往右，畫面往右（視差裡鏡頭往右是各層往左，所以倍率取負）
+    grab: (dx, dy) => {
+      look.x = clamp1(look.x + dx);
+      look.y = clamp1(look.y + dy);
+    },
+    grabGain: { x: -2, y: -2 },
+    // 1–4 → 第 1–4 層；六 → 第 6 層；第 5 層和「自動」用鍵盤
+    number: (n) => {
+      const layer = n === 6 ? 5 : n - 1;
+      if (layer >= 0 && layer < state.depth.layers && state.layer !== layer) {
+        state.layer = layer;
+        panel.refresh();
+        renderHud();
+      }
+    },
+    status,
+    help: '兩隻手：左手捏＝下筆、鬆開＝收筆；右手捏住拖＝看景深；右手比 1、2、3、4 半秒＝選層，比六（拇指小指）＝第 6 層',
+  });
+  /** 筆尖要追的螢幕位置：左手在畫就跟手，否則跟滑鼠 */
+  const pointer = () =>
+    byHand && handPen && active && !active.lifted ? handPen : { x: p.mouseX, y: p.mouseY };
 
   window.addEventListener('keydown', (ev) => {
     if (ev.target instanceof HTMLInputElement || ev.metaKey || ev.ctrlKey) return;
@@ -403,6 +447,16 @@ new p5((p: p5) => {
 
   p.mousePressed = (ev?: Event) => {
     if (!isOnCanvas(ev)) return;
+    byHand = false;
+    beginStroke(p.mouseX, p.mouseY);
+  };
+
+  p.mouseReleased = () => {
+    if (!byHand) endStroke(p.mouseX, p.mouseY);
+  };
+
+  /** 下筆（滑鼠或左手）：x、y 是螢幕像素 */
+  function beginStroke(x: number, y: number) {
     if (!audioStarted) {
       audioStarted = true;
       void engine.start().then(() => engine.setVolume(state.sound.volume));
@@ -422,36 +476,40 @@ new p5((p: p5) => {
       noise: (x, y, z) => p.noise(x, y ?? 0, z ?? 0),
       leaves,
     };
-    const at = toLayer(p.mouseX, p.mouseY, transformOf(layer), W(), H());
+    const at = toLayer(x, y, transformOf(layer), W(), H());
     const first = pen.reset(at.x, at.y);
     brush.begin(env, first);
     recorder.begin(first.x, first.y, W(), H(), p.millis());
     active = { layer, env, last: first, lifted: false, tx: at.x, ty: at.y };
     renderHud();
-  };
+  }
 
-  p.mouseReleased = () => {
+  /** 收筆：之後筆尖滑到 (x, y) 並漸細 */
+  function endStroke(x: number, y: number) {
     if (!active || active.lifted) return;
-    const at = toLayer(p.mouseX, p.mouseY, transformOf(active.layer), W(), H());
+    const at = toLayer(x, y, transformOf(active.layer), W(), H());
     active.lifted = true;
     active.tx = at.x;
     active.ty = at.y;
     pen.lift();
-  };
+  }
 
   p.draw = () => {
-    // 鏡頭：畫畫時停住（筆下的那一層才不會滑走），放開後再慢慢跟上滑鼠與漂移
+    const pen0 = hand.step(performance.now(), Math.min(100, p.deltaTime));
+    if (pen0) handPen = pen0;
+    // 鏡頭：畫畫時停住（筆下的那一層才不會滑走），放開後再慢慢跟上滑鼠（或右手拖的視角）與漂移
     if (!active) {
-      const mx = (p.mouseX - W() / 2) / (W() / 2);
-      const my = (p.mouseY - H() / 2) / (H() / 2);
+      const mx = hand.active ? look.x : (p.mouseX - W() / 2) / (W() / 2);
+      const my = hand.active ? look.y : (p.mouseY - H() / 2) / (H() / 2);
       cam = easeCamera(cam, cameraAt(mx, my, p.millis() / 1000, state.depth), 0.04);
     }
 
     if (active) {
       const l = layers[active.layer];
+      const at = pointer();
       const tgt = active.lifted
         ? { x: active.tx, y: active.ty }
-        : toLayer(p.mouseX, p.mouseY, transformOf(active.layer), W(), H());
+        : toLayer(at.x, at.y, transformOf(active.layer), W(), H());
       const s = pen.step(tgt.x, tgt.y);
       brush.segment(active.env, active.last, s);
       active.last = s;

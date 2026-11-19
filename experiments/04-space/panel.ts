@@ -2,6 +2,7 @@ import type { PenParams } from '../../src/brushes/pen';
 import type { BrushPalette } from '../../src/color/nippon';
 import type { ArcParams } from '../../src/growth/arc';
 import type { Growth3DParams } from '../../src/growth/branching3d';
+import { type HandSettings, handSettingsUI } from '../../src/input/handControls';
 import type { BotanicaParams } from '../../src/sound/botanica/params';
 import { KEY_NAMES, type KeyName } from '../../src/sound/theory/keys';
 import {
@@ -47,21 +48,8 @@ export type State = {
     botanica: BotanicaParams;
   };
   bg: { choice: string };
-  /**
-   * 手勢：swap = 左右手對調（MediaPipe 標反了時用）；down / up = 捏下、放開的捏合比例門檻；
-   * xSpan = 左手用相機多寬的範圍畫滿螢幕；reachScale = 直向範圍（自動算）的倍率；
-   * detect / presence / track = MediaPipe 的三個信心門檻。
-   */
-  hand: {
-    swap: boolean;
-    down: number;
-    up: number;
-    xSpan: number;
-    reachScale: number;
-    detect: number;
-    presence: number;
-    track: number;
-  };
+  /** 手勢設定（見 src/input/handControls.ts） */
+  hand: HandSettings;
 };
 
 export const SPECIES = [
@@ -150,15 +138,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       } else if (tab === '聲') {
         renderSound(parent);
       } else if (tab === '手') {
-        toggle(panel, '左右手對調', s.hand, 'swap', changed, parent);
-        slider(panel, '捏下門檻', s.hand, 'down', 0.1, 0.5, 0.01, changed, parent);
-        slider(panel, '放開門檻', s.hand, 'up', 0.2, 0.8, 0.01, changed, parent);
-        slider(panel, '左手橫向', s.hand, 'xSpan', 0.35, 0.9, 0.01, changed, parent);
-        slider(panel, '直向倍率', s.hand, 'reachScale', 0.6, 1.6, 0.01, changed, parent);
-        const adv = fold('信心門檻', parent);
-        slider(panel, '偵測', s.hand, 'detect', 0.1, 0.95, 0.05, changed, adv);
-        slider(panel, '在場', s.hand, 'presence', 0.1, 0.95, 0.05, changed, adv);
-        slider(panel, '追蹤', s.hand, 'track', 0.1, 0.95, 0.05, changed, adv);
+        handSettingsUI(panel, s.hand, changed, parent);
       } else {
         slider(panel, '粗細', pen, 'size', 2, 60, 0.5, changed, parent);
         const adv = fold('進階', parent);

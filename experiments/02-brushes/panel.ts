@@ -2,6 +2,7 @@ import type { Brush } from '../../src/brushes';
 import type { PenParams } from '../../src/brushes/pen';
 import type { defaultBranchStyle } from '../../src/brushes/plantPainter';
 import type { GrowthParams } from '../../src/growth/types';
+import { type HandSettings, handSettingsUI } from '../../src/input/handControls';
 import type { BackdropParams } from '../../src/render/backdrop';
 import {
   button,
@@ -36,6 +37,8 @@ export type PanelActions = {
   selectBackground(choice: string): void;
   backgroundThumbs(): Thumb[];
   openFile(file: File): void;
+  /** 開關攝影機手勢（載入中再按＝取消） */
+  toggleHand(): void;
 };
 
 /**
@@ -47,6 +50,7 @@ export function createPanel(
   brushes: Brush[],
   grow: GrowState,
   bg: BgState,
+  hand: HandSettings,
   actions: PanelActions,
 ) {
   const changed = () => actions.onChange();
@@ -191,13 +195,29 @@ export function createPanel(
   toggle(soundPanel, '分枝時發聲', grow.sound, 'enabled', changed);
   slider(soundPanel, '音量', grow.sound, 'volume', 0, 1, 0.01, changed);
 
+  // ---------- 手勢 ----------
+  const handPanel = new Panel({
+    id: 'hand',
+    title: '手勢',
+    sub: '左手捏＝畫，右手比數字換筆',
+    right: 808,
+    y: 400,
+    open: false,
+  });
+  handSettingsUI(handPanel, hand, changed);
+
   // ---------- 圓鈕列 ----------
-  const panels = [brushPanel, bgPanel, growPanel, penPanel, soundPanel];
+  const panels = [brushPanel, bgPanel, growPanel, penPanel, soundPanel, handPanel];
   const dock = new Dock({ left: 16, top: 58 });
   for (const panel of panels) dock.add(panel);
   dock.action('復原', 'Z', () => actions.undo());
   dock.action('存圖', 'S', () => actions.save());
   dock.action('清空', 'C', () => actions.clear());
+  dock.action(
+    '手',
+    '攝影機手勢：左手捏＝下筆、鬆開＝收筆；右手比 1–4、六＝換筆（影像只在瀏覽器裡處理）',
+    () => actions.toggleHand(),
+  );
 
   window.addEventListener('resize', () => {
     for (const panel of panels) panel.clamp();

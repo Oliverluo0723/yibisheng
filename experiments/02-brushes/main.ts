@@ -8,6 +8,7 @@ import { BranchingPlant } from '../../src/growth/branching';
 import { randomizeGrowth } from '../../src/growth/randomize';
 import { hashString, mulberry32 } from '../../src/growth/rng';
 import { defaultGrowthParams } from '../../src/growth/types';
+import { defaultHandSettings, HandControls } from '../../src/input/handControls';
 import {
   type Backdrop,
   backdropFromFile,
@@ -316,7 +317,8 @@ new p5((p: p5) => {
       `生長${grow.enabled ? '開' : '關'} · 聲音${grow.sound.enabled ? '開' : '關'}`;
   }
 
-  const panel = createPanel(penParams, brushes, grow, bg, {
+  const handSettings = defaultHandSettings();
+  const panel = createPanel(penParams, brushes, grow, bg, handSettings, {
     selectBrush,
     clear,
     undo,
@@ -329,7 +331,36 @@ new p5((p: p5) => {
     backgroundThumbs,
     currentBrush: () => ui.brush,
     openFile: (file) => void useFile(file),
+    toggleHand: () => void hand.toggle(),
   });
+
+  // ---------- 手勢：左手捏＝畫；右手比 1–4、六＝換筆（流程在 src/input/handControls.ts） ----------
+  /** 這一筆是左手畫的：筆尖跟著手走，滑鼠別搶 */
+  let byHand = false;
+  /** 左手筆尖（螢幕 px），每格更新 */
+  let handPen: { x: number; y: number } | null = null;
+  const hand = new HandControls({
+    settings: handSettings,
+    penDown: (x, y) => {
+      byHand = true;
+      handPen = { x, y };
+      beginStroke(x, y);
+      return true;
+    },
+    penUp: (x, y) => {
+      if (byHand) endStroke(x, y);
+    },
+    // 1–4 → 第 1–4 支筆；六 → 第 6 支（押花）；第 5 支用鍵盤
+    number: (n) => {
+      const i = n === 6 ? 5 : n - 1;
+      if (i >= 0 && i < brushes.length && i !== ui.brush) selectBrush(i);
+    },
+    status,
+    help: '兩隻手：左手捏＝下筆、鬆開＝收筆；右手比 1、2、3、4 半秒＝換筆，比六（拇指小指）＝押花筆',
+  });
+  /** 筆尖要追的位置：左手在畫就跟手，否則跟滑鼠 */
+  const pointer = () =>
+    byHand && handPen && active && !active.lifted ? handPen : { x: p.mouseX, y: p.mouseY };
   // 預設背景：飛燕草影片（靜音影片可以自動播放，不用等使用者點）
   void selectBackground(DEFAULT_BG);
 
@@ -381,6 +412,16 @@ new p5((p: p5) => {
 
   p.mousePressed = (ev?: Event) => {
     if (!isOnCanvas(ev)) return;
+    byHand = false;
+    beginStroke(p.mouseX, p.mouseY);
+  };
+
+  p.mouseReleased = () => {
+    if (!byHand) endStroke(p.mouseX, p.mouseY);
+  };
+
+  /** 下筆（滑鼠或左手）：x、y 是螢幕像素 */
+  function beginStroke(x: number, y: number) {
     if (!audioStarted) {
       audioStarted = true;
       void engine.start().then(() => engine.setVolume(grow.sound.volume));
@@ -392,7 +433,7 @@ new p5((p: p5) => {
     ui.lastColor = color;
     if (ui.auto) renderHud();
     const env = makeEnv(color, ctxOf(ink));
-    const first = pen.reset(p.mouseX, p.mouseY);
+    const first = pen.reset(x, y);
     brush.begin(env, first);
     recorder.begin(first.x, first.y, p.width, p.height, p.millis());
     active = {
@@ -401,22 +442,26 @@ new p5((p: p5) => {
       env,
       last: first,
       lifted: false,
-      tx: p.mouseX,
-      ty: p.mouseY,
+      tx: x,
+      ty: y,
     };
-  };
+  }
 
-  p.mouseReleased = () => {
+  /** 收筆：之後筆尖滑到 (x, y) 並漸細 */
+  function endStroke(x: number, y: number) {
     if (!active || active.lifted) return;
     active.lifted = true;
-    active.tx = p.mouseX;
-    active.ty = p.mouseY;
+    active.tx = x;
+    active.ty = y;
     pen.lift();
-  };
+  }
 
   p.draw = () => {
+    const pen0 = hand.step(performance.now(), Math.min(100, p.deltaTime));
+    if (pen0) handPen = pen0;
     if (active) {
-      const s = active.lifted ? pen.step(active.tx, active.ty) : pen.step(p.mouseX, p.mouseY);
+      const at = pointer();
+      const s = active.lifted ? pen.step(active.tx, active.ty) : pen.step(at.x, at.y);
       active.brush.segment(active.env, active.last, s);
       active.last = s;
       // 植物的主幹記錄筆尖實際走過的路（不是滑鼠），收筆漸細的尾巴不算
