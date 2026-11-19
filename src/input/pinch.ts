@@ -1,6 +1,9 @@
 /**
  * 手勢判斷（純計算）：從 MediaPipe 的 21 個手部關節點算出「捏著沒」和「筆在哪」。
  * 關節點座標是相機畫面的 0..1 比例；0 手腕、4 拇指尖、5 食指根、8 食指尖。
+ *
+ * 注意：x 是除以畫面寬、y 是除以畫面高。相機是 4:3 時兩個方向的 1 不一樣長，
+ * 所以算距離前要把 x 乘上 aspect（= 畫面寬 ÷ 高），橫放、直放的手才量得一樣。
  */
 export type Landmark = { x: number; y: number; z?: number };
 
@@ -14,26 +17,60 @@ export type PinchParams = {
   down: number;
   /** 高於這個值才算「放開」（比 down 大，避免在邊界抖來抖去） */
   up: number;
-  /** 相機畫面中間多大範圍對應到整個螢幕（0.8 = 手不用伸到鏡頭邊緣） */
+  /** 直向：相機畫面中間多大範圍對應到整個螢幕高（0.75 = 手不用伸到鏡頭邊緣） */
   reach: number;
+  /** 橫向（左手畫畫用）：鏡像後從畫面寬的哪裡開始，對應到螢幕最左 */
+  xFrom: number;
+  /** 橫向：多寬的範圍對應到整個螢幕寬（0.6 = 左手不用伸進右手那一側） */
+  xSpan: number;
+  /** 拇指尖離食指根多遠（÷ 手掌大小）算拇指張開 */
+  thumbOut: number;
 };
 
-export const defaultPinchParams: PinchParams = { down: 0.28, up: 0.42, reach: 0.75 };
+export const defaultPinchParams: PinchParams = {
+  down: 0.28,
+  up: 0.42,
+  reach: 0.75,
+  xFrom: 0.05,
+  xSpan: 0.6,
+  thumbOut: 0.65,
+};
 
-const dist = (a: Landmark, b: Landmark) => Math.hypot(a.x - b.x, a.y - b.y);
+/** 兩點距離；aspect = 相機畫面寬 ÷ 高，把 x 換成跟 y 同一個單位 */
+export const dist = (a: Landmark, b: Landmark, aspect = 1) =>
+  Math.hypot((a.x - b.x) * aspect, a.y - b.y);
+
+/** 手掌大小 = 手腕到食指根的距離；關節點不夠或太小回 null */
+export function palmSize(lm: Landmark[], aspect = 1): number | null {
+  const w = lm[WRIST];
+  const m = lm[INDEX_MCP];
+  if (!w || !m) return null;
+  const palm = dist(w, m, aspect);
+  return palm > 1e-6 ? palm : null;
+}
 
 /**
- * 捏合比例 = 拇指尖到食指尖的距離 ÷ 手腕到食指根的距離。
+ * 捏合比例 = 拇指尖到食指尖的距離 ÷ 手掌大小。
  * 除以手掌大小，手離鏡頭遠近就不影響判斷。
  */
-export function pinchRatio(lm: Landmark[]): number | null {
-  const w = lm[WRIST];
+export function pinchRatio(lm: Landmark[], aspect = 1): number | null {
+  const t = lm[THUMB_TIP];
+  const i = lm[INDEX_TIP];
+  const palm = palmSize(lm, aspect);
+  if (!t || !i || palm === null) return null;
+  return dist(t, i, aspect) / palm;
+}
+
+/**
+ * 拇指張開：拇指尖離食指根夠遠。
+ * 不用「離食指尖多遠」：四指伸直時食指尖本來就離拇指很遠，拇指收著也會被當成張開。
+ */
+export function isThumbOut(lm: Landmark[], p: PinchParams, aspect = 1): boolean {
   const t = lm[THUMB_TIP];
   const m = lm[INDEX_MCP];
-  const i = lm[INDEX_TIP];
-  if (!w || !t || !m || !i) return null;
-  const palm = dist(w, m);
-  return palm > 1e-6 ? dist(t, i) / palm : null;
+  const palm = palmSize(lm, aspect);
+  if (!t || !m || palm === null) return false;
+  return dist(t, m, aspect) / palm > p.thumbOut;
 }
 
 /** 帶遲滯的捏合狀態：捏下去要夠緊、放開要夠開，中間維持原狀 */
@@ -43,48 +80,28 @@ export function nextPinched(prev: boolean, ratio: number | null, p: PinchParams)
   return ratio < p.down;
 }
 
-/**
- * 筆尖位置：拇指尖和食指尖的中點，鏡像（像照鏡子），
- * 再把相機畫面中間 reach 的範圍放大到整個螢幕。回傳螢幕像素。
- */
-export function cursorFrom(lm: Landmark[], w: number, h: number, p: PinchParams) {
+/** 抓點：拇指尖和食指尖的中點，鏡像（像照鏡子）後的 0..1 比例座標 */
+export function grabPoint(lm: Landmark[]): { x: number; y: number } | null {
   const t = lm[THUMB_TIP];
   const i = lm[INDEX_TIP];
   if (!t || !i) return null;
-  const mx = 1 - (t.x + i.x) / 2;
-  const my = (t.y + i.y) / 2;
-  const m = (1 - p.reach) / 2;
-  const clamp = (v: number) => Math.max(0, Math.min(1, v));
-  return { x: clamp((mx - m) / p.reach) * w, y: clamp((my - m) / p.reach) * h };
+  return { x: 1 - (t.x + i.x) / 2, y: (t.y + i.y) / 2 };
 }
-
-/** 四根手指：[指尖, 第二指節(PIP)] */
-const FINGERS: [number, number][] = [
-  [8, 6],
-  [12, 10],
-  [16, 14],
-  [20, 18],
-];
-const PALM = [0, 5, 9, 13, 17];
 
 /**
- * 張開手掌：四根手指都伸直（指尖比第二指節離手腕更遠），而且拇指張開、沒有在捏。
- * 和「捏」差最多，最不容易誤判。
+ * 筆尖位置：抓點放大到整個螢幕。橫向用 [xFrom, xFrom + xSpan]，直向用中間 reach。回傳螢幕像素。
  */
-export function isOpenPalm(lm: Landmark[], p: PinchParams = defaultPinchParams): boolean {
-  const w = lm[WRIST];
-  if (!w) return false;
-  for (const [tip, pip] of FINGERS) {
-    const t = lm[tip];
-    const j = lm[pip];
-    if (!t || !j) return false;
-    if (dist(w, t) < dist(w, j) * 1.15) return false;
-  }
-  const ratio = pinchRatio(lm);
-  return ratio !== null && ratio > p.up * 1.3;
+export function cursorFrom(lm: Landmark[], w: number, h: number, p: PinchParams) {
+  const g = grabPoint(lm);
+  if (!g) return null;
+  const my = (1 - p.reach) / 2;
+  const clamp = (v: number) => Math.max(0, Math.min(1, v));
+  return { x: clamp((g.x - p.xFrom) / p.xSpan) * w, y: clamp((g.y - my) / p.reach) * h };
 }
 
-/** 手掌中心（手腕和四個指根的平均），鏡像後的 0..1 比例座標 */
+const PALM = [0, 5, 9, 13, 17];
+
+/** 手掌中心（手腕和四個指根的平均），鏡像後的 0..1 比例座標（分左右手時比位置用） */
 export function palmCenter(lm: Landmark[]): { x: number; y: number } | null {
   let x = 0;
   let y = 0;

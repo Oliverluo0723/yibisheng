@@ -2,7 +2,8 @@ import { expect, test } from 'vitest';
 import {
   cursorFrom,
   defaultPinchParams,
-  isOpenPalm,
+  grabPoint,
+  isThumbOut,
   type Landmark,
   nextPinched,
   palmCenter,
@@ -36,46 +37,60 @@ test('pinch has hysteresis between down and up', () => {
   expect(nextPinched(true, null, p)).toBe(false); // 手不見了就放開
 });
 
-test('cursor is mirrored and the central reach maps to the whole screen', () => {
-  const p = { ...defaultPinchParams, reach: 0.5 };
-  // 鏡頭左邊 1/4 處（鏡像後是右邊 3/4）→ 螢幕最右
-  const right = cursorFrom(hand(0, 0.25, 0.25), 1000, 500, p);
-  expect(right?.x).toBeCloseTo(1000);
-  expect(right?.y).toBeCloseTo(0);
-  const mid = cursorFrom(hand(0, 0.5, 0.5), 1000, 500, p);
-  expect(mid?.x).toBeCloseTo(500);
-  expect(mid?.y).toBeCloseTo(250);
+test('pinch ratio uses equal units on both axes (aspect)', () => {
+  // 4:3 的相機：同一隻手直放和橫放（轉 90°），換成像素後一樣大
+  const aspect = 4 / 3;
+  const upright = hand(0.1, 0.5, 0.4, 0.2); // 手掌直的、兩指橫向分開
+  const sideways: Landmark[] = upright.map((q) => ({
+    x: 0.5 + (q.y - 0.5) / aspect,
+    y: 0.5 - (q.x - 0.5) * aspect,
+  }));
+  expect(pinchRatio(sideways, aspect)).toBeCloseTo(pinchRatio(upright, aspect) as number);
+  // 不帶 aspect 就會差（這正是要修的）
+  expect(pinchRatio(sideways)).not.toBeCloseTo(pinchRatio(upright) as number);
 });
 
-/** 一隻手指朝上的手：wrist 在下，各指的 MCP / PIP / TIP 依 extend 往上排 */
-function openHand(extend: number, thumbOut = 0.12): Landmark[] {
-  const lm: Landmark[] = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 }));
-  lm[0] = { x: 0.5, y: 0.8 };
-  const cols = [0.44, 0.48, 0.52, 0.56];
-  const bases = [5, 9, 13, 17];
-  bases.forEach((b, k) => {
-    const x = cols[k] as number;
-    lm[b] = { x, y: 0.6 }; // MCP
-    lm[b + 1] = { x, y: 0.5 }; // PIP
-    lm[b + 2] = { x, y: 0.5 - 0.05 * extend }; // DIP
-    lm[b + 3] = { x, y: 0.5 - 0.1 * extend }; // TIP
-  });
-  lm[4] = { x: 0.44 - thumbOut, y: 0.62 }; // 拇指尖
-  return lm;
-}
+test('cursor: horizontal span xFrom..xFrom+xSpan and vertical central reach map to the screen', () => {
+  const p = { ...defaultPinchParams, reach: 0.5, xFrom: 0.1, xSpan: 0.5 };
+  // 鏡像後 x = 0.6（相機的 0.4）→ 螢幕最右
+  const right = cursorFrom(hand(0, 0.4, 0.25), 1000, 500, p);
+  expect(right?.x).toBeCloseTo(1000);
+  expect(right?.y).toBeCloseTo(0);
+  // 鏡像後 x = 0.35 → 正中間
+  const mid = cursorFrom(hand(0, 0.65, 0.5), 1000, 500, p);
+  expect(mid?.x).toBeCloseTo(500);
+  expect(mid?.y).toBeCloseTo(250);
+  // 超出範圍截在邊上
+  const out = cursorFrom(hand(0, 0.1, 0.9), 1000, 500, p);
+  expect(out?.x).toBeCloseTo(1000);
+  expect(out?.y).toBeCloseTo(500);
+  const left = cursorFrom(hand(0, 0.95, 0.5), 1000, 500, p);
+  expect(left?.x).toBeCloseTo(0);
+});
 
-test('open palm: fingers extended and thumb out; a fist or a pinch is not', () => {
-  expect(isOpenPalm(openHand(1))).toBe(true);
-  // 握拳：指尖縮回比第二指節還靠近手腕
-  expect(isOpenPalm(openHand(-1.5))).toBe(false);
-  // 拇指貼著食指（捏）
-  const pinchy = openHand(1, 0);
-  pinchy[4] = { ...(pinchy[8] as Landmark) };
-  expect(isOpenPalm(pinchy)).toBe(false);
+test('grab point is the mirrored midpoint of thumb and index tips', () => {
+  const g = grabPoint(hand(0.1, 0.3, 0.4));
+  expect(g?.x).toBeCloseTo(0.7);
+  expect(g?.y).toBeCloseTo(0.4);
+  expect(grabPoint([])).toBeNull();
+});
+
+test('thumb out: thumb tip far from the index knuckle; tucked thumb is not', () => {
+  const p = defaultPinchParams;
+  const lm = hand(0.1);
+  // 食指根 (0.5, 0.6)、手掌 0.2；拇指尖放遠一點 / 貼著食指根
+  lm[4] = { x: 0.3, y: 0.6 };
+  expect(isThumbOut(lm, p)).toBe(true);
+  lm[4] = { x: 0.47, y: 0.62 };
+  expect(isThumbOut(lm, p)).toBe(false);
+  expect(isThumbOut([], p)).toBe(false);
 });
 
 test('palm center is mirrored', () => {
-  const c = palmCenter(openHand(1));
-  expect(c?.x).toBeCloseTo(1 - (0.5 + 0.44 + 0.48 + 0.52 + 0.56) / 5);
-  expect(c?.y).toBeCloseTo((0.8 + 0.6 * 4) / 5);
+  const lm = hand(0.1);
+  const c = palmCenter(lm);
+  expect(c?.x).toBeCloseTo(0.5);
+  expect(c?.y).toBeCloseTo((0.8 + 0.6 + 0.4 * 3) / 5);
+  lm[17] = { x: 0.9, y: 0.4 };
+  expect(palmCenter(lm)?.x).toBeCloseTo(1 - (0.5 * 4 + 0.9) / 5);
 });

@@ -118,7 +118,7 @@
       #heat .num { font-variant-numeric: tabular-nums; min-width: 2.6em; text-align: left; letter-spacing: 0; }
       #heat.burst .fill { background: var(--hud); }
       #heat.burst .num { color: var(--hud); font-weight: 600; }
-      /* 手勢：手指位置的圈圈（捏下去變實心）與右下角的鏡像小畫面 */
+      /* 手勢：左手筆尖的圈圈（捏下去變實心）、右手的抓點圈，與右下角的鏡像小畫面 */
       .hand-cursor {
         position: fixed;
         left: -11px;
@@ -132,7 +132,9 @@
         transition: background 0.1s, width 0.1s, height 0.1s;
       }
       .hand-cursor.down { background: var(--hud); }
-      .hand-cursor.open { left: -22px; top: -22px; width: 44px; height: 44px; border-style: dashed; }
+      /* 右手（轉）：虛線圈；抓住時變粗的實線圈 */
+      .hand-cursor.grab { left: -18px; top: -18px; width: 36px; height: 36px; border-style: dashed; }
+      .hand-cursor.grab.down { background: none; border-style: solid; border-width: 4px; }
       .hand-cursor[hidden] { display: none; }
       .hand-preview {
         position: fixed;
@@ -150,7 +152,7 @@
   </head>
   <body>
     <div id="keys" class="hud">
-      左鍵畫 · E 順時針轉 · Q 逆時針轉 · 滾輪縮放 · 用手：捏＝畫、張開手掌揮＝轉、比 1–4、六＝換種 · ` 調整 · 1–5 種 · P 紙 · B 景 · H 隱藏 ·
+      左鍵畫 · E 順時針轉 · Q 逆時針轉 · 滾輪縮放 · 用手：左手捏＝畫、右手捏住拖＝轉、右手比 1–4、六＝換種 · ` 調整 · 1–5 種 · P 紙 · B 景 · H 隱藏 ·
       <a href="../../index.html">實驗目錄</a>
       <div id="toggles"></div>
     </div>

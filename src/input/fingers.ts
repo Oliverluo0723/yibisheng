@@ -1,10 +1,11 @@
 /**
  * 數手指（純計算）：比 1、2、3、4 換植物，中式的「六」（拇指和小指張開）換第五種。
- * 1 到 4 只看食指、中指、無名指、小指；六才看拇指（用捏合比例判斷拇指有沒有張開）。
+ * 1 到 4 只看食指、中指、無名指、小指；六和五（張開手掌）才看拇指有沒有張開。
+ * aspect = 相機畫面寬 ÷ 高（見 pinch.ts 的說明）。
  */
-import { type Landmark, type PinchParams, pinchRatio, WRIST } from './pinch';
+import { dist, isThumbOut, type Landmark, type PinchParams, WRIST } from './pinch';
 
-/** 四根手指：[指尖, 第二指節(PIP)]，和 pinch.ts 的張開手掌判斷用同一個標準 */
+/** 四根手指：[指尖, 第二指節(PIP)] */
 const FINGERS: [tip: number, pip: number][] = [
   [8, 6],
   [12, 10],
@@ -12,10 +13,11 @@ const FINGERS: [tip: number, pip: number][] = [
   [20, 18],
 ];
 
-const dist = (a: Landmark, b: Landmark) => Math.hypot(a.x - b.x, a.y - b.y);
-
 /** 四根手指各自有沒有伸直（食、中、無名、小）：指尖比第二指節離手腕更遠才算。關節點不夠回 null。 */
-export function fingerMask(lm: Landmark[]): [boolean, boolean, boolean, boolean] | null {
+export function fingerMask(
+  lm: Landmark[],
+  aspect = 1,
+): [boolean, boolean, boolean, boolean] | null {
   const w = lm[WRIST];
   if (!w) return null;
   const out: boolean[] = [];
@@ -23,28 +25,29 @@ export function fingerMask(lm: Landmark[]): [boolean, boolean, boolean, boolean]
     const t = lm[tip];
     const j = lm[pip];
     if (!t || !j) return null;
-    out.push(dist(w, t) > dist(w, j) * 1.15);
+    out.push(dist(w, t, aspect) > dist(w, j, aspect) * 1.15);
   }
   return out as [boolean, boolean, boolean, boolean];
 }
 
 /** 伸直的手指數（0..4），不含拇指。 */
-export function extendedFingers(lm: Landmark[]): number | null {
-  const m = fingerMask(lm);
+export function extendedFingers(lm: Landmark[], aspect = 1): number | null {
+  const m = fingerMask(lm, aspect);
   return m ? m.filter(Boolean).length : null;
 }
 
 /**
- * 手比的數字：1–4 = 伸直的手指數；6 = 只伸小指、拇指張開（中式的六）；0 = 握拳。
- * 5 是張開手掌，另外處理（轉向），這裡會算成 4。
+ * 手比的數字：1–4 = 伸直的手指數；5 = 四指伸直加拇指張開（張開手掌）；
+ * 6 = 只伸小指、拇指張開（中式的六）；0 = 握拳。
+ * 5 不換植物（StableCount 不認），所以右手放鬆張開擺著不會被誤換。
  */
-export function handNumber(lm: Landmark[], p: PinchParams): number | null {
-  const m = fingerMask(lm);
+export function handNumber(lm: Landmark[], p: PinchParams, aspect = 1): number | null {
+  const m = fingerMask(lm, aspect);
   if (!m) return null;
   const [index, middle, ring, pinky] = m;
-  const ratio = pinchRatio(lm);
-  const thumbOut = ratio !== null && ratio > p.up * 1.3;
+  const thumbOut = isThumbOut(lm, p, aspect);
   if (pinky && !index && !middle && !ring && thumbOut) return 6;
+  if (index && middle && ring && pinky && thumbOut) return 5;
   return m.filter(Boolean).length;
 }
 

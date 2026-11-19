@@ -14,6 +14,7 @@ import { hashString, mulberry32 } from '../../src/growth/rng';
 import { planGrass, planLilac, planLily, planStock } from '../../src/growth/species3d';
 import { PlantWither, WitherClock } from '../../src/growth/wither';
 import { StableCount } from '../../src/input/fingers';
+import { GrabSpin } from '../../src/input/grabSpin';
 import { HandTracker } from '../../src/input/hand';
 import {
   type Backdrop,
@@ -52,6 +53,7 @@ const state: State = {
   view: { autoRotate: false, rotateSpeed: 0.6, fog: 0.08, shadow: 0.22 },
   sound: { enabled: true, volume: 0.8, engine: 'botanica', botanica: freshBotanicaParams() },
   bg: { choice: BG_PAPER },
+  hand: { swap: false },
 };
 const ui = { palette: 0, color: 0, auto: false, autoNext: 0, hand: false };
 const penParams = { ...defaultPenParams };
@@ -209,11 +211,15 @@ type Drawing = {
   lifted: boolean;
   tx: number;
   ty: number;
-  /** 這一筆畫在哪個面上 */
+  /** 這一格畫在哪個面上（每一格重新對準鏡頭：邊畫邊轉，筆跡就變成立體的線） */
   plane: THREE.Plane;
-  /** 面的法線（朝鏡頭） */
+  /** 整筆的平均方向（朝鏡頭，歸一化），長的時候芽往它的正反方向偏 */
   normal: V3;
+  /** 每一格的面法線加總（算平均用） */
+  normalSum: V3;
   worldPerPx: number;
+  /** 這一筆是手畫的（手不見、關掉手勢時要收筆；滑鼠畫的不管） */
+  byHand: boolean;
   /** 這一筆要長什麼（SPECIES 的索引） */
   kind: number;
   color: THREE.Color;
@@ -266,12 +272,24 @@ function pickColor(): NipponColor {
 let mouseX = 0;
 let mouseY = 0;
 renderer.domElement.addEventListener('pointermove', (e) => {
+  if (drawing?.byHand && !drawing.lifted) return; // 手在畫，滑鼠別搶
   mouseX = e.clientX;
   mouseY = e.clientY;
 });
 
-/** 下筆（滑鼠左鍵或捏手指）：x、y 是螢幕像素 */
-function beginDraw(x: number, y: number): boolean {
+/** 現在正對鏡頭、穿過注視點的那個面，和那個面上一個螢幕像素有多長 */
+function facingPlane() {
+  const normal = new THREE.Vector3();
+  camera.getWorldDirection(normal).negate();
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, controls.target);
+  const dist = camera.position.distanceTo(controls.target);
+  const worldPerPx =
+    (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / window.innerHeight;
+  return { normal, plane, worldPerPx };
+}
+
+/** 下筆（滑鼠左鍵或左手捏）：x、y 是螢幕像素 */
+function beginDraw(x: number, y: number, byHand = false): boolean {
   if (!audioStarted) {
     audioStarted = true;
     void Promise.all([basic.start(), botanica.start()]).then(syncSound);
@@ -279,15 +297,10 @@ function beginDraw(x: number, y: number): boolean {
   finishDrawing();
   mouseX = x;
   mouseY = y;
-  // 畫在「穿過鏡頭注視點、正對鏡頭」的那個面上
-  const normal = new THREE.Vector3();
-  camera.getWorldDirection(normal).negate();
-  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, controls.target);
+  // 畫在「穿過鏡頭注視點、正對鏡頭」的那個面上（之後每一格重新對準，見 stepDrawing）
+  const { normal, plane, worldPerPx } = facingPlane();
   const start = screenToPlane(x, y, plane);
   if (!start) return false;
-  const dist = camera.position.distanceTo(controls.target);
-  const worldPerPx =
-    (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / window.innerHeight;
   const color = new THREE.Color(pickColor().hex);
   const view = new PlantView(color, leafTex, { ...state.leaf }, { ...state.stem });
   view.groundY = GROUND_Y;
@@ -304,7 +317,9 @@ function beginDraw(x: number, y: number): boolean {
     ty: y,
     plane,
     normal: { x: normal.x, y: normal.y, z: normal.z },
+    normalSum: { x: normal.x, y: normal.y, z: normal.z },
     worldPerPx,
+    byHand,
     kind: state.species.kind,
     color,
     samples: [],
@@ -330,22 +345,36 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (e.button === 0) liftDraw(e.clientX, e.clientY);
 });
 
-// ---------- 手勢：捏起來就是下筆 ----------
+// ---------- 手勢：左手捏＝畫，右手捏住拖＝轉 ----------
 const hand = new HandTracker();
 const handUI = {
-  cursor: Object.assign(document.createElement('div'), { className: 'hand-cursor' }),
+  /** 左手（畫）：捏下去變實心 */
+  pen: Object.assign(document.createElement('div'), { className: 'hand-cursor' }),
+  /** 右手（轉）：虛線圈，抓住時變粗實線 */
+  grab: Object.assign(document.createElement('div'), { className: 'hand-cursor grab' }),
   preview: hand.video,
 };
-handUI.cursor.hidden = true;
+handUI.pen.hidden = true;
+handUI.grab.hidden = true;
 handUI.preview.className = 'hand-preview';
 handUI.preview.hidden = true;
-document.body.append(handUI.cursor, handUI.preview);
+document.body.append(handUI.pen, handUI.grab, handUI.preview);
+
+/** 右手捏住拖曳轉畫面，放開有慣性 */
+const grabSpin = new GrabSpin();
+
+/** 手畫的那一筆還沒收：收在左手最後的位置 */
+function liftHandStroke() {
+  if (drawing?.byHand && !drawing.lifted) liftDraw(hand.left.x, hand.left.y);
+}
 
 async function toggleHand() {
   if (hand.running) {
-    if (drawing && !drawing.lifted) liftDraw(mouseX, mouseY);
+    liftHandStroke();
     hand.stop();
-    handUI.cursor.hidden = true;
+    grabSpin.stop();
+    handUI.pen.hidden = true;
+    handUI.grab.hidden = true;
     handUI.preview.hidden = true;
     status('');
   } else {
@@ -354,9 +383,9 @@ async function toggleHand() {
       await hand.start();
       handUI.preview.hidden = false;
       status(
-        '伸出手：捏＝下筆，鬆開＝收筆；五指張開揮＝轉向；比 1、2、3、4 半秒＝換植物，比六（拇指小指）＝丁香',
+        '兩隻手：左手捏＝下筆、鬆開＝收筆；右手捏住拖＝轉畫面；右手比 1、2、3、4 半秒＝換植物，比六（拇指小指）＝丁香',
       );
-      setTimeout(() => status(''), 5000);
+      setTimeout(() => status(''), 6000);
     } catch (err) {
       console.error(err);
       status(err instanceof Error ? err.message : String(err));
@@ -366,68 +395,60 @@ async function toggleHand() {
   panel.refresh();
 }
 
-/** 張開手掌轉向：手掌每移動畫面寬度的 1 倍 = 轉幾弧度 */
-const PALM_YAW = Math.PI * 1.6;
-const PALM_PITCH = Math.PI * 0.9;
-/** 手掌轉向的速度（弧度 / 幀），放開後慢慢衰減 = 慣性 */
-const palmSpin = { yaw: 0, pitch: 0, lastX: 0, lastY: 0, tracking: false };
-
-function stepPalmSpin(now: number) {
-  const h = hand.state;
-  if (h.seen && h.open) {
-    if (palmSpin.tracking) {
-      // 像用手撥地球儀：手往右揮，植物正面往右走（從上往下看是逆時針，所以 yaw 取負）
-      const yaw = -(h.palmX - palmSpin.lastX) * PALM_YAW;
-      const pitch = (h.palmY - palmSpin.lastY) * PALM_PITCH;
-      palmSpin.yaw = palmSpin.yaw * 0.5 + yaw * 0.5;
-      palmSpin.pitch = palmSpin.pitch * 0.5 + pitch * 0.5;
-    }
-    palmSpin.tracking = true;
-    palmSpin.lastX = h.palmX;
-    palmSpin.lastY = h.palmY;
-    lastInteract = now;
-  } else {
-    palmSpin.tracking = false;
-    palmSpin.yaw *= 0.93;
-    palmSpin.pitch *= 0.93;
-  }
-  if (Math.abs(palmSpin.yaw) + Math.abs(palmSpin.pitch) > 1e-4) {
-    orbitBy(palmSpin.yaw, palmSpin.pitch);
-    lastInteract = now;
-  }
-}
-
-/** 比 1、2、3、4 換植物：同一個數字連續比半秒才切，避免手指移動時誤切 */
+/** 右手比 1、2、3、4、六換植物：同一個數字連續比半秒才切，避免手指移動時誤切 */
 const fingerVote = new StableCount(500);
 
-/** 每幀：把手的位置當成滑鼠，捏 / 放開當成按下 / 放開，張開手掌轉向，比數字換植物 */
-function stepHand(now: number) {
+/** 每幀：左手當滑鼠（捏＝按下），右手捏住拖曳轉畫面、比數字換植物 */
+function stepHand(now: number, dtMs: number) {
   if (!hand.running) return;
-  const wasPinched = hand.state.pinched;
-  const h = hand.update(now, window.innerWidth, window.innerHeight);
-  stepPalmSpin(now);
-  // 捏著或張開手掌時不數（那兩個手勢各有用途）
-  const n = fingerVote.update(h.seen && !h.pinched && !h.open ? h.fingers : null, now);
-  // 1–4 → 前四種；六（拇指小指）→ 第五種（丁香）
+  hand.swap = state.hand.swap;
+  const wasPinched = hand.left.pinched;
+  const fresh = hand.update(now, window.innerWidth, window.innerHeight);
+  const L = hand.left;
+  const R = hand.right;
+
+  // 右手：有新影像才算拖了多少；每格都跑放開後的慣性
+  let yaw = 0;
+  let pitch = 0;
+  if (fresh) {
+    const s = grabSpin.frame(R.seen && R.pinched, R.grabX, R.grabY, now);
+    yaw += s.yaw;
+    pitch += s.pitch;
+  }
+  const c = grabSpin.coast(dtMs);
+  yaw += c.yaw;
+  pitch += c.pitch;
+  if (yaw !== 0 || pitch !== 0) orbitBy(yaw, pitch);
+  if (grabSpin.active) lastInteract = now;
+
+  // 右手比數字（捏著、寬限期裡不數）：1–4 → 前四種；六 → 第五種（丁香）；5（張開手掌）不換
+  const n = fingerVote.update(R.seen && !R.held && !R.pinched ? R.fingers : null, now);
   const kind = n === 6 ? 4 : n !== null ? n - 1 : null;
   if (kind !== null && kind < SPECIES.length && state.species.kind !== kind) {
     state.species.kind = kind;
     renderHud();
     panel.refresh();
   }
-  const c = handUI.cursor;
-  c.hidden = !h.seen;
-  c.classList.toggle('down', h.pinched);
-  c.classList.toggle('open', h.open);
-  c.style.transform = `translate(${h.x}px, ${h.y}px)`;
-  if (!h.seen) {
-    if (drawing && !drawing.lifted) liftDraw(mouseX, mouseY);
-    return;
+
+  // 游標
+  handUI.pen.hidden = !L.seen;
+  handUI.pen.classList.toggle('down', L.pinched);
+  handUI.pen.style.transform = `translate(${L.x}px, ${L.y}px)`;
+  handUI.grab.hidden = !R.seen;
+  handUI.grab.classList.toggle('down', R.pinched);
+  handUI.grab.style.transform = `translate(${R.grabX * window.innerWidth}px, ${R.grabY * window.innerHeight}px)`;
+
+  // 左手：捏＝下筆、放開（或不見超過寬限期）＝收筆
+  if (L.pinched && !wasPinched) {
+    if (beginDraw(L.x, L.y, true)) {
+      mouseX = L.x;
+      mouseY = L.y;
+    }
+  } else if (!L.pinched && wasPinched) liftHandStroke();
+  if (L.seen && drawing?.byHand && !drawing.lifted) {
+    mouseX = L.x;
+    mouseY = L.y;
   }
-  mouseX = h.x;
-  mouseY = h.y;
-  if (h.pinched && !wasPinched) beginDraw(h.x, h.y);
-  else if (!h.pinched && wasPinched) liftDraw(h.x, h.y);
 }
 
 function finishDrawing() {
@@ -474,9 +495,19 @@ function stepDrawing() {
   const d = drawing;
   if (!d) return;
   const s = d.lifted ? pen.step(d.tx, d.ty) : pen.step(mouseX, mouseY);
+  // 每一格重新對準鏡頭：畫到一半轉畫面，筆跡跟著轉、變成立體的線
+  const f = facingPlane();
+  d.plane = f.plane;
+  d.worldPerPx = f.worldPerPx;
   if (!d.lifted) {
     witherClock.activity(performance.now());
     d.samples.push({ t: performance.now(), speed: Math.min(1, s.speed / penParams.maxSpeed) });
+    d.normalSum.x += f.normal.x;
+    d.normalSum.y += f.normal.y;
+    d.normalSum.z += f.normal.z;
+    const len = Math.hypot(d.normalSum.x, d.normalSum.y, d.normalSum.z);
+    if (len > 1e-6)
+      d.normal = { x: d.normalSum.x / len, y: d.normalSum.y / len, z: d.normalSum.z / len };
   }
   const w = screenToPlane(s.x, s.y, d.plane);
   if (w) {
@@ -736,7 +767,7 @@ let prev = performance.now();
 renderer.setAnimationLoop((now: number) => {
   const dt = Math.min(100, now - prev);
   prev = now;
-  stepHand(now);
+  stepHand(now, dt);
   stepOrbit(dt, now);
   stepDrawing();
   // 舊的聲音引擎吃 0..1 的畫面座標；用 x、y 大略換算

@@ -1,14 +1,6 @@
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
-import { handNumber } from './fingers';
-import {
-  cursorFrom,
-  defaultPinchParams,
-  isOpenPalm,
-  nextPinched,
-  type PinchParams,
-  palmCenter,
-  pinchRatio,
-} from './pinch';
+import { defaultPinchParams, type PinchParams } from './pinch';
+import { type Detection, type HandSide, TwoHands } from './twoHands';
 
 /**
  * 網路攝影機手勢追蹤（MediaPipe Hand Landmarker）。影像只在瀏覽器裡處理，不會上傳。
@@ -18,51 +10,31 @@ const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.2/wasm';
 const MODEL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
-export type HandState = {
-  /** 有看到手 */
-  seen: boolean;
-  /** 捏著（= 下筆） */
-  pinched: boolean;
-  /** 螢幕座標 */
-  x: number;
-  y: number;
-  /** 捏合比例（除錯 / 調門檻用） */
-  ratio: number | null;
-  /** 張開手掌（= 轉向） */
-  open: boolean;
-  /** 手掌中心，鏡像後 0..1 */
-  palmX: number;
-  palmY: number;
-  /** 這一格比的數字：1–4、6（拇指小指）、0 握拳；沒看到手是 null */
-  fingers: number | null;
-};
-
-/** 連續幾格判定一致才切換「張開手掌」，避免一閃一閃 */
-const OPEN_FRAMES = 3;
+export type { HandSide };
 
 export class HandTracker {
   readonly video: HTMLVideoElement;
   private landmarker?: HandLandmarker;
   private stream?: MediaStream;
   private lastVideoTime = -1;
-  readonly state: HandState = {
-    seen: false,
-    pinched: false,
-    x: 0,
-    y: 0,
-    ratio: null,
-    open: false,
-    palmX: 0.5,
-    palmY: 0.5,
-    fingers: null,
-  };
-  private openVotes = 0;
+  private readonly hands = new TwoHands();
   params: PinchParams = { ...defaultPinchParams };
+  /** 左右手對調（MediaPipe 標反了時用） */
+  swap = false;
 
   constructor() {
     this.video = document.createElement('video');
     this.video.muted = true;
     this.video.playsInline = true;
+  }
+
+  /** 使用者的左手（畫） */
+  get left(): Readonly<HandSide> {
+    return this.hands.left;
+  }
+  /** 使用者的右手（轉） */
+  get right(): Readonly<HandSide> {
+    return this.hands.right;
   }
 
   get running(): boolean {
@@ -93,7 +65,7 @@ export class HandTracker {
       this.landmarker = await HandLandmarker.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: MODEL, delegate: 'GPU' },
         runningMode: 'VIDEO',
-        numHands: 1,
+        numHands: 2,
       });
     }
   }
@@ -102,51 +74,28 @@ export class HandTracker {
     for (const t of this.stream?.getTracks() ?? []) t.stop();
     this.stream = undefined;
     this.video.srcObject = null;
-    this.state.seen = false;
-    this.state.pinched = false;
-    this.state.open = false;
-    this.state.fingers = null;
+    this.hands.reset();
   }
 
-  /** 每幀呼叫；同一格影像不重算 */
-  update(nowMs: number, w: number, h: number): HandState {
-    const s = this.state;
-    if (!this.landmarker || !this.running || this.video.readyState < 2) return s;
-    if (this.video.currentTime === this.lastVideoTime) return s;
+  /**
+   * 每幀呼叫；同一格影像不重算。有新影像、算過了回傳 true。
+   * MediaPipe 的左右是「被拍的人」的左右（輸入沒鏡像時），swap 可以整個翻過來。
+   */
+  update(nowMs: number, w: number, h: number): boolean {
+    if (!this.landmarker || !this.running || this.video.readyState < 2) return false;
+    if (this.video.currentTime === this.lastVideoTime) return false;
     this.lastVideoTime = this.video.currentTime;
     const result = this.landmarker.detectForVideo(this.video, nowMs);
-    const lm = result.landmarks[0];
-    if (!lm) {
-      s.seen = false;
-      s.pinched = false;
-      s.open = false;
-      s.ratio = null;
-      s.fingers = null;
-      this.openVotes = 0;
-      return s;
-    }
-    const ratio = pinchRatio(lm);
-    const at = cursorFrom(lm, w, h, this.params);
-    s.seen = true;
-    s.ratio = ratio;
-    s.pinched = nextPinched(s.pinched, ratio, this.params);
-    // 張開手掌：連續 OPEN_FRAMES 格一致才切換；捏著時一定不是
-    const openNow = !s.pinched && isOpenPalm(lm, this.params);
-    this.openVotes = openNow
-      ? Math.min(OPEN_FRAMES, this.openVotes + 1)
-      : Math.max(-OPEN_FRAMES, this.openVotes - 1);
-    if (this.openVotes >= OPEN_FRAMES) s.open = true;
-    else if (this.openVotes <= -OPEN_FRAMES || s.pinched) s.open = false;
-    s.fingers = handNumber(lm, this.params);
-    const pc = palmCenter(lm);
-    if (pc) {
-      s.palmX = pc.x;
-      s.palmY = pc.y;
-    }
-    if (at) {
-      s.x = at.x;
-      s.y = at.y;
-    }
-    return s;
+    const dets: Detection[] = result.landmarks.map((lm, i) => {
+      const name = result.handedness[i]?.[0]?.categoryName;
+      const side = name === 'Left' ? 'left' : name === 'Right' ? 'right' : null;
+      const flip = side === null ? null : side === 'left' ? 'right' : 'left';
+      return { lm, label: this.swap ? flip : side };
+    });
+    const vw = this.video.videoWidth;
+    const vh = this.video.videoHeight;
+    const aspect = vw > 0 && vh > 0 ? vw / vh : 4 / 3;
+    this.hands.update(dets, nowMs, { aspect, w, h, params: this.params });
+    return true;
   }
 }

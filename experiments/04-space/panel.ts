@@ -47,6 +47,8 @@ export type State = {
     botanica: BotanicaParams;
   };
   bg: { choice: string };
+  /** 手勢：swap = 左右手對調（MediaPipe 標反了時用） */
+  hand: { swap: boolean };
 };
 
 export const SPECIES = [
@@ -123,6 +125,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
         slider(panel, '霧', s.view, 'fog', 0, 0.4, 0.005, changed, parent);
         slider(panel, '影子', s.view, 'shadow', 0, 0.6, 0.01, changed, parent);
         button(panel, '鏡頭回正', () => actions.resetView(), parent);
+        toggle(panel, '手勢：左右手對調', s.hand, 'swap', changed, parent);
       } else if (tab === '景') {
         thumbs(
           panel,

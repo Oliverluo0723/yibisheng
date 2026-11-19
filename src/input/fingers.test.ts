@@ -75,6 +75,8 @@ test('handNumber：1–4 數伸直的手指；六＝只伸小指加拇指張開'
   expect(handNumber(hand([true, false, false, false]), p)).toBe(1);
   expect(handNumber(hand([true, true, true, false]), p)).toBe(3);
   expect(handNumber(hand([true, true, true, true]), p)).toBe(4);
+  // 四指伸直加拇指張開＝張開手掌＝5（不換植物）
+  expect(handNumber(hand([true, true, true, true], true), p)).toBe(5);
   expect(handNumber(hand([false, false, false, true], true), p)).toBe(6);
   // 只伸小指但拇指收著 → 當作 1
   expect(handNumber(hand([false, false, false, true], false), p)).toBe(1);
@@ -89,4 +91,14 @@ test('StableCount 接受 6，不接受 5', () => {
   expect(s.update(6, 500)).toBe(6);
   s.update(5, 600);
   expect(s.update(5, 1200)).toBeNull();
+});
+
+test('數手指用等比座標：4:3 相機裡橫放的手也數得對', () => {
+  const aspect = 4 / 3;
+  const upright = hand([true, true, false, false]);
+  const sideways: Landmark[] = upright.map((q) => ({
+    x: 0.5 + (q.y - 0.5) / aspect,
+    y: 0.5 - (q.x - 0.5) * aspect,
+  }));
+  expect(extendedFingers(sideways, aspect)).toBe(2);
 });
