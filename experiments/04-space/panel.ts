@@ -18,6 +18,7 @@ import {
   thumbs,
   toggle,
 } from '../../src/ui/panels';
+import type { AtmosphereParams } from './atmosphere';
 import type { FallStyle, LeafStyle, StemStyle } from './plantView';
 
 export type State = {
@@ -47,6 +48,8 @@ export type State = {
     engine: 'basic' | 'botanica';
     botanica: BotanicaParams;
   };
+  /** 「紙」背景的空間感（天、遠山、浮塵），見 atmosphere.ts */
+  space: AtmosphereParams;
   bg: { choice: string };
   /** 手勢設定（見 src/input/handControls.ts） */
   hand: HandSettings;
@@ -135,6 +138,11 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
           parent,
         );
         button(panel, '＋ 選自己的圖片或影片（也可以拖進畫面）', pickFile, parent);
+        // 以下只管「紙」：紙不是一個色塊，是一個有遠近的地方
+        slider(panel, '天光（紙）', s.space, 'sky', 0, 1.5, 0.01, changed, parent);
+        slider(panel, '遠山（紙）', s.space, 'hills', 0, 1, 0.01, changed, parent);
+        slider(panel, '浮塵（紙）', s.space, 'motes', 0, 1.5, 0.01, changed, parent);
+        slider(panel, '地上的草（紙）', s.space, 'grass', 0, 1, 0.01, changed, parent);
       } else if (tab === '聲') {
         renderSound(parent);
       } else if (tab === '手') {

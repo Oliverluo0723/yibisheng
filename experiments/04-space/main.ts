@@ -31,6 +31,7 @@ import { WebAudioEngine } from '../../src/sound/webaudio';
 import { analyzeGesture, type GestureSample } from '../../src/strokes/gesture';
 import type { Thumb } from '../../src/ui/panels';
 import { BG_PAPER, BG_SAMPLES, BG_USER } from '../02-brushes/backgrounds';
+import { Atmosphere, defaultAtmosphere } from './atmosphere';
 import { createUI, SPECIES, type State } from './panel';
 import {
   defaultFallStyle,
@@ -58,6 +59,7 @@ const state: State = {
   fall: { ...defaultFallStyle },
   arc: { ...defaultArcParams },
   view: { autoRotate: false, rotateSpeed: 0.6, fog: 0.08, shadow: 0.22 },
+  space: { ...defaultAtmosphere },
   sound: { enabled: true, volume: 0.8, engine: 'botanica', botanica: darkBotanicaParams() },
   bg: { choice: BG_PAPER },
   hand: defaultHandSettings(),
@@ -151,12 +153,17 @@ ground.position.y = GROUND_Y;
 ground.receiveShadow = true;
 scene.add(ground);
 
+// 「紙」背景的空間：天、遠山、地、浮塵（選了圖片 / 影片時藏起來）
+const atmosphere = new Atmosphere(GROUND_Y);
+scene.add(atmosphere.group);
+
 let bgKey = '';
 function applyLook() {
   const paper = new THREE.Color(palette().paper.hex);
   const b = state.bg.choice === BG_PAPER ? undefined : backdrops.get(state.bg.choice);
   // 背景只有在換了背景或換了紙時才重建（拉滑桿不用）
   const key = `${state.bg.choice}|${ui.palette}|${b ? 1 : 0}`;
+  atmosphere.setParams(state.space);
   if (key === bgKey) {
     scene.fog = state.view.fog > 0 ? new THREE.FogExp2(paper, state.view.fog) : null;
     groundMat.opacity = state.view.shadow;
@@ -181,6 +188,8 @@ function applyLook() {
   scene.fog = state.view.fog > 0 ? new THREE.FogExp2(paper, state.view.fog) : null;
   groundMat.opacity = state.view.shadow;
   controls.autoRotateSpeed = state.view.rotateSpeed;
+  atmosphere.setPalette(palette().paper.hex, palette().grain, palette().dark);
+  atmosphere.group.visible = b === undefined;
   document.body.classList.toggle('dark', palette().dark);
   document.body.classList.toggle('media', b !== undefined);
   document.body.style.background = palette().paper.hex;
@@ -576,10 +585,6 @@ function renderHud() {
   const small = (t: string) => Object.assign(document.createElement('small'), { textContent: t });
   $('color-name').replaceChildren(shown ? `${shown.kanji}　` : '自動配色　', small('空間'));
 }
-function renderToggles() {
-  $('toggles').textContent =
-    `生長${state.grow.enabled ? '開' : '關'} · 聲音${state.sound.enabled ? '開' : '關'} · 自轉${state.view.autoRotate ? '開' : '關'}`;
-}
 /** 正上方的熱度條：越熱越長，刻度是翻面門檻，過了整條變實 */
 const heatEl = {
   root: $('heat'),
@@ -633,7 +638,6 @@ const panel = createUI(state, penParams, {
     syncSound();
     applyLook();
     renderHud();
-    renderToggles();
     heat.halfLifeMs = state.arc.halfLifeMs;
     heatShown = -1;
   },
@@ -717,7 +721,6 @@ window.addEventListener('keydown', (ev) => {
   else return;
   panel.refresh();
   renderHud();
-  renderToggles();
 });
 
 window.addEventListener('resize', () => {
@@ -809,9 +812,9 @@ renderer.setAnimationLoop((now: number) => {
   controls.autoRotate = state.view.autoRotate && !drawing && now - lastInteract > 3000;
   controls.update();
   renderHeat(heat.value(now), dry, soundStage());
+  atmosphere.update(now, camera, renderer.domElement.height);
   renderer.render(scene, camera);
 });
 
 applyLook();
 renderHud();
-renderToggles();

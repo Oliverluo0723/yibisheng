@@ -69,15 +69,6 @@
         font-family: inherit;
         outline: 1px dashed var(--hud-soft);
       }
-      #keys {
-        left: 16px;
-        top: 60px;
-        font-size: 12px;
-        color: var(--hud-soft);
-        letter-spacing: 0.08em;
-      }
-      #keys a { color: inherit; }
-      #toggles { margin-top: 4px; letter-spacing: 0.3em; }
       #status { right: 16px; bottom: 14px; font-size: 12px; color: var(--hud-soft); pointer-events: none; }
       /* 熱度（草稿）：畫面正上方一條細線，越熱越長；小刻度是翻面門檻，過了整條變實 */
       #heat {
@@ -122,11 +113,6 @@
     </style>
   </head>
   <body>
-    <div id="keys" class="hud">
-      左鍵畫 · E 順時針轉 · Q 逆時針轉 · 滾輪縮放 · 用手：左手捏＝畫、右手捏住拖＝轉、右手比 1–4、六＝換種 · ` 調整 · 1–5 種 · P 紙 · B 景 · H 隱藏 ·
-      <a href="../../index.html">實驗目錄</a>
-      <div id="toggles"></div>
-    </div>
     <div id="label" class="hud">
       <div id="brush-name"></div>
       <div id="color-name"></div>
