@@ -858,3 +858,83 @@ test('暗：鋼琴句只在推高彈；鐘聲顆粒比明小 6 dB', async () => 
   expect(dk.length).toBe(light.length);
   expect(dk).toEqual(light.map((d) => d - 6));
 });
+
+// ── 暗：切碎 ─────────────────────────────────────────────
+
+const chops = (f: ReturnType<typeof fake>) => f.calls.filter((c) => /^chop /.test(c));
+
+test('切碎：醞釀時每小節 1–2 下、推高時每小節 6–10 下，用 glitch／glitchfx／perc', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(dark(), f.deps);
+  await e.start();
+  e.setHeat(0.3);
+  e.onPlantStart(1);
+  f.calls.length = 0;
+  runBars(f, 4);
+  expect(chops(f).length).toBeGreaterThanOrEqual(4);
+  expect(chops(f).length).toBeLessThanOrEqual(8);
+  for (const c of chops(f)) expect(c).toMatch(/^chop (glitch|glitchfx|perc)-\d+ db=-12$/);
+  e.setHeat(0.9);
+  e.onPlantStart(2);
+  f.sixteenth(0, 4);
+  expect(e.stage()).toBe('surge');
+  f.calls.length = 0;
+  for (let s = 1; s < 16; s++) f.sixteenth(s, 4);
+  runBars(f, 3, 5);
+  expect(chops(f).length).toBeGreaterThanOrEqual(3 * 6);
+  expect(chops(f).length).toBeLessThanOrEqual(4 * 10);
+});
+
+test('切碎：pattern 會重複（前兩個循環一模一樣）', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(dark(), f.deps);
+  await e.start();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  const loop = (from: number) => {
+    f.calls.length = 0;
+    runBars(f, 2, from);
+    return chops(f).join('|');
+  };
+  const first = loop(0); // 第 0 小節線進推高、產生 pattern
+  expect(e.stage()).toBe('surge');
+  expect(first.length).toBeGreaterThan(0);
+  expect(loop(2)).toBe(first);
+});
+
+test('切碎：靜與放掉時不發；關掉俳句不影響切碎', async () => {
+  const f = fake();
+  const p = dark();
+  p.trees.enabled = false;
+  const e = new BotanicaEngine(p, f.deps);
+  await e.start();
+  e.setHeat(0);
+  runBars(f, 4);
+  expect(chops(f)).toEqual([]);
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  let bar = 4;
+  f.sixteenth(0, bar++);
+  runBars(f, 2, bar);
+  bar += 2;
+  expect(chops(f).length).toBeGreaterThan(0);
+  while (e.stage() === 'surge' && bar < 40) runBars(f, 1, bar++);
+  f.calls.length = 0;
+  runBars(f, 6, bar);
+  expect(chops(f)).toEqual([]);
+});
+
+test('素材沒載好不出聲：不丟錯；載好之後下一個小節線起就響', async () => {
+  const f = fake();
+  for (const r of ['glitch', 'glitchfx', 'perc'] as const) f.ready.delete(r);
+  const e = new BotanicaEngine(dark(), f.deps);
+  await e.start();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  f.sixteenth(0, 0);
+  expect(() => runBars(f, 3, 1)).not.toThrow();
+  expect(chops(f)).toEqual([]);
+  f.ready.add('glitch');
+  runBars(f, 3, 4);
+  expect(chops(f).length).toBeGreaterThan(0);
+});

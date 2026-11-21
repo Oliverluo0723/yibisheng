@@ -6,6 +6,13 @@ import type { GrowthEvent } from '../../growth/types';
 import type { StrokePoint } from '../../strokes/types';
 import type { PlantInfo, SoundEngine, WitherEvent } from '../engine';
 import {
+  CHOP_DENSITY,
+  CHOP_SLICES,
+  type ChopPattern,
+  chopPattern,
+  mutateChop,
+} from '../theory/chop';
+import {
   bassMidi,
   chordAt,
   chordMidis,
@@ -103,6 +110,20 @@ const BRANCH_SOUND_GAP_MS = 1500;
 const LONG_ROLES = new Set<SampleRole>(['piano', 'glitchfx', 'strings', 'swell', 'clarinet']);
 /** 明：整體低通全開 */
 const OPEN_TONE_HZ = 20000;
+/** 切碎用的素材：短促的 glitch 與打擊切片（不用弦樂句，過去造成「一直的長高音」） */
+const CHOP_ROLES: readonly SampleRole[] = ['glitch', 'glitchfx', 'perc'];
+/** 切碎的基準音量（dB）：比俳句小，它是氣氛 */
+const CHOP_BASE_DB = { brew: -12, surge: -8 } as const;
+type ChopSlice = { sample: Sample; offsetFrac: number; durationSec: number };
+type ChopState = {
+  stage: 'brew' | 'surge';
+  pattern: ChopPattern;
+  slices: (ChopSlice | undefined)[];
+  /** 產生之後過了幾個小節線 */
+  barsUsed: number;
+  /** 原樣循環幾次（一次 2 小節）才變異 */
+  loops: number;
+};
 
 export class BotanicaEngine implements SoundEngine {
   private chord = PROGRESSION.length - 1; // 從 I 開始，第一筆走到 IV
@@ -137,6 +158,7 @@ export class BotanicaEngine implements SoundEngine {
   /** 暗：四段起伏 */
   private readonly machine: StageMachine;
   private lastMood: BotanicaParams['mood'];
+  private chopState: ChopState | null = null;
 
   constructor(
     private readonly params: BotanicaParams,
@@ -455,6 +477,7 @@ export class BotanicaEngine implements SoundEngine {
           out?.cut?.(time + (k * beat) / 4, (n * beat) / 4);
         }
       }
+      this.chopBar(stage);
       if (stage === 'release' && this.machine.barsInStage === 1) {
         out?.setTone?.(STAGE_TONE_HZ.brew, 28 * beat);
         if (this.deps.store.ready('keys')) {
@@ -463,8 +486,8 @@ export class BotanicaEngine implements SoundEngine {
           this.deps.piano.phrase([{ midi: midi + 12, eighth: 0, velocity: 0.5 }]);
         }
       }
-      return;
     }
+    this.chopStep(time, sixteenth);
     if (sixteenth === 8 && this.machine.stage === 'surge' && this.rng() < 0.4) {
       this.deps.bass.note(root() + (this.rng() < 0.5 ? 7 : 12), {
         attack: 0.03,
@@ -474,6 +497,66 @@ export class BotanicaEngine implements SoundEngine {
         at: time,
       });
     }
+  }
+
+  /** 小節線：進醞釀／推高（或兩者互換）就換一份 pattern 與切片包；循環夠了就變異；其他段清掉 */
+  private chopBar(stage: Stage): void {
+    if (stage !== 'brew' && stage !== 'surge') {
+      this.chopState = null;
+      return;
+    }
+    const c = this.chopState;
+    if (!c || c.stage !== stage) {
+      this.chopState = {
+        stage,
+        pattern: chopPattern(this.seedFromRng(), CHOP_DENSITY[stage]),
+        slices: this.chopSlices(),
+        barsUsed: 0,
+        loops: 2 + Math.floor(this.rng() * 3),
+      };
+      return;
+    }
+    c.barsUsed++;
+    if (c.slices.every((x) => x === undefined)) c.slices = this.chopSlices();
+    if (c.barsUsed >= 2 * c.loops) {
+      c.pattern = mutateChop(c.pattern, this.seedFromRng());
+      c.barsUsed = 0;
+      c.loops = 2 + Math.floor(this.rng() * 3);
+    }
+  }
+
+  /** 切片包：每片從 glitch／glitchfx／perc 裡抽一個已載好的素材 */
+  private chopSlices(): (ChopSlice | undefined)[] {
+    return Array.from({ length: CHOP_SLICES }, () => {
+      const first = Math.floor(this.rng() * CHOP_ROLES.length);
+      for (let k = 0; k < CHOP_ROLES.length; k++) {
+        const s = this.pick(CHOP_ROLES[(first + k) % CHOP_ROLES.length] as SampleRole);
+        if (s) return { sample: s, offsetFrac: this.rng(), durationSec: 0.05 + this.rng() * 0.1 };
+      }
+      return undefined;
+    });
+  }
+
+  private chopStep(time: number, sixteenth: number): void {
+    const c = this.chopState;
+    if (!c) return;
+    const step = c.pattern[(c.barsUsed % 2) * 16 + sixteenth];
+    if (!step) return;
+    const sl = c.slices[step.slice];
+    if (!sl) return;
+    this.deps.chop.grain(sl.sample.id, {
+      shift: keyShift(sl.sample.sourceKey, this.materialKey()),
+      pan: (step.slice / (CHOP_SLICES - 1) - 0.5) * 1.2,
+      reverse: false,
+      gainDb: CHOP_BASE_DB[c.stage] + step.gainDb,
+      offsetFrac: sl.offsetFrac,
+      durationSec: sl.durationSec,
+      at: time,
+    });
+  }
+
+  private seedFromRng(): number {
+    return Math.floor(this.rng() * 0x7fffffff);
   }
 
   /** 挑這株、這個深度的顆粒素材，位移到目前和弦音上，丟給顆粒層 */
@@ -582,6 +665,7 @@ export class BotanicaEngine implements SoundEngine {
     if (this.params.mood !== this.lastMood) {
       this.lastMood = this.params.mood;
       this.machine.reset();
+      this.chopState = null;
       this.deps.bass.stop(0.3);
       this.deps.output?.setTone?.(this.dark ? STAGE_TONE_HZ.still : OPEN_TONE_HZ, 0.3);
     }
