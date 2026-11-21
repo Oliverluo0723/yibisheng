@@ -1,5 +1,6 @@
 import { mulberry32 } from '../../growth/rng';
 import type { ChordAction } from '../theory/chords';
+import type { Stage } from '../theory/stage';
 
 /**
  * 這一筆綻放的「顏色」；none = 只有顆粒、沒有綻放。
@@ -135,4 +136,13 @@ export function makeRecipe(
       reverseChance: revChanceRaw * a,
     },
   };
+}
+
+const DARK_ALWAYS_LOW = new Set<BloomColour>(['clarinet', 'cluster', 'padHigh']);
+
+/** 「暗」底下把顏色往低、往暗偏：高的、亮的一律改成低音域弦樂墊；推高以外連中音域也壓低 */
+export function darkColour(c: BloomColour, stage: Stage): BloomColour {
+  if (DARK_ALWAYS_LOW.has(c)) return 'padLow';
+  if (c === 'pad' && stage !== 'surge') return 'padLow';
+  return c;
 }

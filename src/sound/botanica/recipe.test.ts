@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { type BloomColour, DEFAULT_RECIPE, makeRecipe } from './recipe';
+import { type BloomColour, DEFAULT_RECIPE, darkColour, makeRecipe } from './recipe';
 import { VOICES } from './voices';
 
 test('amount 0 永遠是預設配方', () => {
@@ -52,4 +52,14 @@ test('配方照聲音的權重抽顏色', () => {
 test('幅度 0 時顏色是該聲音的第一個（最重的）', () => {
   expect(makeRecipe(3, 0, VOICES.紫羅蘭).colour).toBe('keys');
   expect(makeRecipe(3, 0).colour).toBe('pad');
+});
+
+test('暗的顏色：高的、亮的改成低的弦樂墊；醞釀時連中音域也壓低', () => {
+  for (const c of ['clarinet', 'cluster', 'padHigh'] as const) {
+    expect(darkColour(c, 'surge')).toBe('padLow');
+  }
+  expect(darkColour('pad', 'brew')).toBe('padLow');
+  expect(darkColour('pad', 'surge')).toBe('pad');
+  expect(darkColour('strings', 'brew')).toBe('strings');
+  expect(darkColour('none', 'brew')).toBe('none');
 });

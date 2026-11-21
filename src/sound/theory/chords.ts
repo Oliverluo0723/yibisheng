@@ -1,3 +1,4 @@
+import type { Stage } from './stage';
 /** 和弦級數（大調）。 */
 export type Degree = 'I' | 'ii' | 'IV' | 'V' | 'vi';
 
@@ -72,4 +73,51 @@ export function chordMidis(keyPc: number, tones: readonly number[], register: Re
     prev = m;
     return m;
   });
+}
+
+// ── 小調（「暗」用）──────────────────────────────────────────────
+
+/** 自然小調的和弦級數 */
+export type MinorDegree = 'i' | 'III' | 'iv' | 'v' | 'VI' | 'VII';
+
+const MINOR_TONES: Record<MinorDegree, readonly number[]> = {
+  i: [0, 3, 7],
+  III: [3, 7, 10],
+  iv: [5, 8, 0],
+  v: [7, 10, 2],
+  VI: [8, 0, 3],
+  VII: [10, 2, 5],
+};
+
+/** 自然小調的和弦音，相對小調主音的 pitch class；第一個是根音 */
+export function minorChordTones(d: MinorDegree): readonly number[] {
+  return MINOR_TONES[d];
+}
+
+/** 各段的進行：醞釀靜態、推高往上抬、放掉停在 i */
+export const DARK_PROGRESSIONS: Record<Stage, readonly MinorDegree[]> = {
+  still: ['i', 'VI'],
+  brew: ['i', 'VI'],
+  surge: ['i', 'VI', 'III', 'VII'],
+  release: ['i'],
+};
+
+const MINOR_SUBSTITUTE: Partial<Record<MinorDegree, MinorDegree>> = { VI: 'iv', III: 'v' };
+
+/** 該段進行裡的第 i 個和弦（i 取餘數）；substitute 時 VI→iv、III→v，其他不變 */
+export function darkChordAt(stage: Stage, i: number, substitute: boolean): MinorDegree {
+  const prog = DARK_PROGRESSIONS[stage];
+  const n = prog.length;
+  const d = prog[((i % n) + n) % n] as MinorDegree;
+  return substitute ? (MINOR_SUBSTITUTE[d] ?? d) : d;
+}
+
+/** 相對小調主音的音 → 相對關係大調主音的音（+9 取 12 的餘數）；給 grainShift 用 */
+export function toRelativeMajor(tones: readonly number[]): number[] {
+  return tones.map((t) => (t + 9) % 12);
+}
+
+/** 低音：根音落在 MIDI 36..47 */
+export function bassMidi(keyPc: number, rootTone: number): number {
+  return 36 + ((((keyPc + rootTone) % 12) + 12) % 12);
 }

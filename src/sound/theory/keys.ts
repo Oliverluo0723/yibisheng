@@ -11,3 +11,8 @@ export function keyShift(from: KeyName, to: KeyName): number {
   const d = (((keyPitchClass(to) - keyPitchClass(from)) % 12) + 12) % 12;
   return d >= 6 ? d - 12 : d;
 }
+
+/** 小調主音 → 關係大調（高小三度）。A → C、D → F */
+export function relativeMajor(minorTonic: KeyName): KeyName {
+  return KEY_NAMES[(keyPitchClass(minorTonic) + 3) % 12] as KeyName;
+}
