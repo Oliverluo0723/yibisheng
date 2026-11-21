@@ -5,6 +5,7 @@ import { Bus } from './audio/bus';
 import { Clock } from './audio/clock';
 import { Loader } from './audio/loader';
 import { BotanicaEngine } from './engine';
+import { Bass } from './layers/bass';
 import { Bed } from './layers/bed';
 import { Bloom } from './layers/bloom';
 import { Drips } from './layers/drips';
@@ -53,6 +54,8 @@ export function createBotanicaEngine(params: BotanicaParams): BotanicaEngine {
     drums: Drums;
     piano: Piano;
     pad: Pad;
+    bass: Bass;
+    chop: Grains;
   } | null = null;
   const build = () => {
     bus = new Bus();
@@ -65,6 +68,8 @@ export function createBotanicaEngine(params: BotanicaParams): BotanicaEngine {
       bloom: new Bloom(bus, loader),
       grains: new Grains(bus, loader),
       drips: new Drips(bus, loader, layerRng),
+      bass: new Bass(bus),
+      chop: new Grains(bus, loader, 'chop'),
     };
   };
   return new BotanicaEngine(params, {
@@ -119,6 +124,20 @@ export function createBotanicaEngine(params: BotanicaParams): BotanicaEngine {
       setVolume: (v) => layers?.pad.setVolume(v),
       dispose: () => layers?.pad.dispose(),
     },
+    bass: {
+      note: (m, o) => layers?.bass.note(m, o),
+      stop: (r, at) => layers?.bass.stop(r, at),
+      setEnabled: (b) => layers?.bass.setEnabled(b),
+      setVolume: (v) => layers?.bass.setVolume(v),
+      dispose: () => layers?.bass.dispose(),
+    },
+    chop: {
+      grain: (id, o) => layers?.chop.grain(id, o),
+      setLowpass: (hz) => layers?.chop.setLowpass(hz),
+      setEnabled: (b) => layers?.chop.setEnabled(b),
+      setVolume: (v) => layers?.chop.setVolume(v),
+      dispose: () => layers?.chop.dispose(),
+    },
     output: {
       start: async () => {
         await Tone.start();
@@ -126,6 +145,8 @@ export function createBotanicaEngine(params: BotanicaParams): BotanicaEngine {
         void loader.loadAll(LOAD_ORDER);
       },
       setVolume: (v) => bus?.setMasterVolume(v),
+      cut: (at, d) => bus?.cut(at, d),
+      setTone: (hz, r) => bus?.setTone(hz, r),
       dispose: () => bus?.dispose(),
     },
   });

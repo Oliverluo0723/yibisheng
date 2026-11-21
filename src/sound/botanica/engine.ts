@@ -6,20 +6,26 @@ import type { GrowthEvent } from '../../growth/types';
 import type { StrokePoint } from '../../strokes/types';
 import type { PlantInfo, SoundEngine, WitherEvent } from '../engine';
 import {
+  bassMidi,
   chordAt,
   chordMidis,
   chordTones,
+  darkChordAt,
   grainShift,
+  minorChordTones,
   nextChordIndex,
   PROGRESSION,
   type Register,
+  toRelativeMajor,
 } from '../theory/chords';
 import { drumLevels, HEAT_BUMP, Heat } from '../theory/heat';
-import { keyPitchClass, keyShift } from '../theory/keys';
+import { type KeyName, keyPitchClass, keyShift, relativeMajor } from '../theory/keys';
 import { brokenChord, cluster, makePhrase, phraseGapMs } from '../theory/phrase';
 import { grainCategory } from '../theory/register';
+import { STAGE_TONE_HZ, type Stage, StageMachine } from '../theory/stage';
 import { tempoChoices } from '../theory/tempo';
 import type {
+  BassLayer,
   BedLayer,
   BloomLayer,
   ClockDep,
@@ -34,7 +40,7 @@ import type {
 import { type Sample, type SampleRole, samplesByRole } from './manifest';
 import type { BotanicaParams, LayerName } from './params';
 import { FreshPicker } from './pick';
-import { type BloomColour, DEFAULT_RECIPE, makeRecipe, type Recipe } from './recipe';
+import { type BloomColour, DEFAULT_RECIPE, darkColour, makeRecipe, type Recipe } from './recipe';
 import { IdleScheduler } from './schedule/idle';
 import { RateLimiter } from './schedule/rateLimit';
 import { TreeChoir } from './treeChoir';
@@ -59,6 +65,10 @@ export type EngineDeps = {
   drums: DrumLayer;
   piano: PianoLayer;
   pad: PadLayer;
+  /** 暗：合成低音 */
+  bass: BassLayer;
+  /** 暗：切碎 */
+  chop: GrainLayer;
   store: SampleStore;
   clock: ClockDep;
   now: () => number;
@@ -91,6 +101,8 @@ const PAD_COLOURS: Partial<Record<BloomColour, Register>> = {
 /** 這些類別是幾秒到十幾秒的長素材，當顆粒用時要切片 */
 const BRANCH_SOUND_GAP_MS = 1500;
 const LONG_ROLES = new Set<SampleRole>(['piano', 'glitchfx', 'strings', 'swell', 'clarinet']);
+/** 明：整體低通全開 */
+const OPEN_TONE_HZ = 20000;
 
 export class BotanicaEngine implements SoundEngine {
   private chord = PROGRESSION.length - 1; // 從 I 開始，第一筆走到 IV
@@ -122,6 +134,9 @@ export class BotanicaEngine implements SoundEngine {
   private mix = { drums: 1, piano: 1 };
   /** 這次的速度：從「鼓組與打擊都有 loop 可配」的速度裡抽 */
   readonly bpm: number;
+  /** 暗：四段起伏 */
+  private readonly machine: StageMachine;
+  private lastMood: BotanicaParams['mood'];
 
   constructor(
     private readonly params: BotanicaParams,
@@ -135,6 +150,33 @@ export class BotanicaEngine implements SoundEngine {
       samplesByRole(role).flatMap((s) => (s.bpm ? [{ id: s.id, bpm: s.bpm }] : []));
     const choices = tempoChoices(loopInfo('kit'), loopInfo('perc'));
     this.bpm = choices[Math.floor(this.rng() * choices.length)] ?? 100;
+    this.machine = new StageMachine(this.rng, params.arc);
+    this.lastMood = params.mood;
+  }
+
+  private get dark(): boolean {
+    return this.params.mood === 'dark';
+  }
+
+  /** 目前的段；明的時候永遠是 still */
+  stage(): Stage {
+    return this.dark ? this.machine.stage : 'still';
+  }
+
+  /**
+   * 素材要移到的調：明＝面板的調；暗＝面板的調是小調主音，素材照關係大調移，整句才都在調內。
+   * 和弦音（currentTones）也相對這個調，所以 chordMidis、grainShift、鋼琴句都不用分兩套。
+   */
+  private materialKey(): KeyName {
+    return this.dark ? relativeMajor(this.params.key) : this.params.key;
+  }
+
+  private keyPc(): number {
+    return keyPitchClass(this.materialKey());
+  }
+
+  private get beat(): number {
+    return 60 / this.bpm;
   }
 
   /** 整幅畫目前的熱度 0..1：畫面給的優先，否則引擎自己算的 */
@@ -154,6 +196,7 @@ export class BotanicaEngine implements SoundEngine {
   async start(): Promise<void> {
     await this.deps.output?.start();
     this.applyParams();
+    if (this.dark) this.deps.output?.setTone?.(STAGE_TONE_HZ.still, 0.3);
     this.deps.output?.setVolume(this.muted ? 0 : this.volume);
     this.deps.bed.start();
     this.deps.drums.start(this.bpm);
@@ -169,8 +212,11 @@ export class BotanicaEngine implements SoundEngine {
 
   onPlantStart(seed: number, voiceName?: string, info?: PlantInfo): void {
     const now = this.deps.now();
+    // 放開那一刻、還沒加上這一筆的熱度：和畫面決定翻面用的是同一個值
+    const before = this.heat(now);
     this.idle.activity(now);
     this.heatState.add(now, HEAT_BUMP.plant);
+    if (this.dark) this.machine.stroke(before, this.params.arc.threshold);
     const v = voiceFor(voiceName);
     this.voice = v;
     if (info && this.treesOn(voiceName)) {
@@ -179,10 +225,25 @@ export class BotanicaEngine implements SoundEngine {
       const s = this.pick(tv.role);
       if (s) this.treeSamples.set(info.id, s);
     }
-    const r = makeRecipe(seed, this.params.randomness, v);
+    let r = makeRecipe(seed, this.params.randomness, v);
+    const stage = this.stage();
+    if (this.dark) {
+      r = { ...r, colour: darkColour(r.colour, stage) };
+      // 放掉期間的筆：綻放照響但小聲
+      if (stage === 'release') r = { ...r, gain: r.gain * 0.5 };
+    }
     this.recipe = r;
     this.chord = nextChordIndex(this.chord, r.chord);
     this.rate.setMax(Math.max(1, Math.round(r.grains.maxPerSec * v.grains.density)));
+    // 醞釀：每一筆一個低音長音（推高的低音由小節線發）；不受綻放間隔限制
+    if (this.dark && stage === 'brew') {
+      this.deps.bass.note(bassMidi(this.keyPc(), this.currentTones()[0] ?? 0), {
+        attack: 1.5,
+        hold: 4 + this.rng() * 4,
+        release: 4,
+        velocity: 0.8,
+      });
+    }
     if (r.colour === 'none' || now - this.lastBloomAt < BLOOM_GAP_MS) return;
     // 弦樂墊讓位只對俳句（其他植物、俳句關著時照舊）
     if (this.bloomWith(r, this.treesOn(voiceName))) this.lastBloomAt = now;
@@ -190,14 +251,14 @@ export class BotanicaEngine implements SoundEngine {
 
   /** 照配方的顏色綻放；回傳有沒有真的出聲。yield = 弦樂墊要不要讓位 */
   private bloomWith(r: Recipe, yieldPad = false): boolean {
-    const keyPc = keyPitchClass(this.params.key);
+    const keyPc = this.keyPc();
     const tones = this.currentTones();
     const sampleRole = SAMPLE_COLOURS[r.colour];
     if (sampleRole) {
       const s = this.pick(sampleRole);
       if (!s) return false;
       this.deps.bloom.bloom(s.id, {
-        shift: keyShift(s.sourceKey, this.params.key),
+        shift: keyShift(s.sourceKey, this.materialKey()),
         sliceStart: r.sliceStart,
         sliceLen: r.sliceLen,
         reverse: r.reverse,
@@ -252,8 +313,13 @@ export class BotanicaEngine implements SoundEngine {
     return true;
   }
 
+  /** 目前的和弦音，相對 materialKey() 的主音 */
   private currentTones(): readonly number[] {
-    return chordTones(chordAt(this.chord, this.recipe.chord === 'substitute'));
+    const sub = this.recipe.chord === 'substitute';
+    if (this.dark) {
+      return toRelativeMajor(minorChordTones(darkChordAt(this.machine.stage, this.chord, sub)));
+    }
+    return chordTones(chordAt(this.chord, sub));
   }
 
   onGrowth(e: GrowthEvent, voiceName?: string, plantId?: number): void {
@@ -312,7 +378,7 @@ export class BotanicaEngine implements SoundEngine {
     const s = this.pick(this.rng() < 0.5 ? 'swell' : 'glitchfx');
     if (!s) return;
     this.lastBranchSoundAt = now;
-    this.deps.drips.glitch(s.id, keyShift(s.sourceKey, this.params.key), {
+    this.deps.drips.glitch(s.id, keyShift(s.sourceKey, this.materialKey()), {
       reverse: true,
       gainDb: -6,
     });
@@ -324,6 +390,7 @@ export class BotanicaEngine implements SoundEngine {
 
   /** 拍子：這個 16 分音符誰響，照各自的個性丟顆粒 */
   private onSixteenth(time: number, sixteenth: number, bar: number): void {
+    if (this.dark) this.darkSixteenth(time, sixteenth, bar);
     if (!this.params.trees.enabled) return;
     const hits = this.choir.tick(sixteenth, bar, this.heat(), this.params.trees);
     if (hits.length === 0) return;
@@ -337,7 +404,7 @@ export class BotanicaEngine implements SoundEngine {
       }
       // 聲部 3 是根音再一次（不拉高八度：拉上去的素材會刺）
       const tone = tones[h.slot % tones.length] ?? 0;
-      const shift = grainShift(keyShift(s.sourceKey, this.params.key), tone);
+      const shift = grainShift(keyShift(s.sourceKey, this.materialKey()), tone);
       const slice = LONG_ROLES.has(h.voice.role)
         ? { offsetFrac: h.voice.sliceFrac, durationSec: h.voice.lengthSec }
         : {};
@@ -348,6 +415,63 @@ export class BotanicaEngine implements SoundEngine {
         gainDb: h.voice.gainDb,
         at: time,
         ...slice,
+      });
+    }
+  }
+
+  /** 暗：小節線推進四段；推高時低音跟著小節走、偶爾短切斷；放掉時切斷、一個高音的點 */
+  private darkSixteenth(time: number, sixteenth: number, bar: number): void {
+    const out = this.deps.output;
+    const beat = this.beat;
+    const root = () => bassMidi(this.keyPc(), this.currentTones()[0] ?? 0);
+    if (sixteenth === 0) {
+      const a = this.params.arc;
+      this.machine.opts = {
+        surgeMinBars: a.surgeMinBars,
+        surgeMaxBars: a.surgeMaxBars,
+        releaseBars: a.releaseBars,
+      };
+      const entered = this.machine.bar(this.heat(), a.threshold);
+      const stage = this.machine.stage;
+      if (entered === 'surge') out?.setTone?.(STAGE_TONE_HZ.surge, 16 * beat);
+      if (entered === 'release') {
+        this.deps.bass.stop(0.05, time);
+        out?.cut?.(time, (1 + this.rng()) * beat);
+        out?.setTone?.(STAGE_TONE_HZ.release, 0.05);
+      }
+      if (entered === 'brew' || entered === 'still') out?.setTone?.(STAGE_TONE_HZ.brew, 2);
+      if (stage === 'surge') {
+        this.deps.bass.note(root(), {
+          attack: 0.05,
+          hold: 2 * beat,
+          release: 1.5 * beat,
+          velocity: 1,
+          at: time,
+        });
+        // 每兩小節最多一次很短的切斷
+        if (entered !== 'surge' && bar % 2 === 1 && this.rng() < 0.5) {
+          const k = 4 + Math.floor(this.rng() * 12);
+          const n = this.rng() < 0.5 ? 1 : 2;
+          out?.cut?.(time + (k * beat) / 4, (n * beat) / 4);
+        }
+      }
+      if (stage === 'release' && this.machine.barsInStage === 1) {
+        out?.setTone?.(STAGE_TONE_HZ.brew, 28 * beat);
+        if (this.deps.store.ready('keys')) {
+          const m = chordMidis(this.keyPc(), this.currentTones(), 'high');
+          const midi = (this.rng() < 0.5 ? m[0] : m[2]) ?? m[0] ?? 72;
+          this.deps.piano.phrase([{ midi: midi + 12, eighth: 0, velocity: 0.5 }]);
+        }
+      }
+      return;
+    }
+    if (sixteenth === 8 && this.machine.stage === 'surge' && this.rng() < 0.4) {
+      this.deps.bass.note(root() + (this.rng() < 0.5 ? 7 : 12), {
+        attack: 0.03,
+        hold: beat,
+        release: 0.8 * beat,
+        velocity: 0.85,
+        at: time,
       });
     }
   }
@@ -363,7 +487,7 @@ export class BotanicaEngine implements SoundEngine {
     const s = this.pick(role);
     if (!s) return;
     const g = this.recipe.grains;
-    const ks = keyShift(s.sourceKey, this.params.key);
+    const ks = keyShift(s.sourceKey, this.materialKey());
     const shifts = this.currentTones().map((t) => grainShift(ks, t));
     const bias = g.bias !== 0 ? g.bias : v.grains.bias;
     const shift =
@@ -379,7 +503,8 @@ export class BotanicaEngine implements SoundEngine {
       shift,
       pan: (x - 0.5) * 1.6,
       reverse: this.rng() < o.reverseChance,
-      gainDb: o.gainDb,
+      // 暗：鐘聲退後
+      gainDb: o.gainDb + (this.dark && role === 'bell' ? -6 : 0),
       ...slice,
     });
   }
@@ -402,12 +527,17 @@ export class BotanicaEngine implements SoundEngine {
     if (ev === 'drip') this.onPlantDone();
     else if (ev === 'glitch') {
       const s = this.pick('glitchfx');
-      if (s) this.deps.drips.glitch(s.id, keyShift(s.sourceKey, this.params.key));
+      if (s) this.deps.drips.glitch(s.id, keyShift(s.sourceKey, this.materialKey()));
     }
   }
 
   /** 熱度夠就隔一陣子彈一句；冷下來就停。第一句來得快一點。 */
   private pianoTick(now: number, h: number): void {
+    // 暗：只有推高才隨手彈
+    if (this.dark && this.machine.stage !== 'surge') {
+      this.nextPhraseAt = null;
+      return;
+    }
     const gap = phraseGapMs(h, this.rng);
     if (gap === null) {
       this.nextPhraseAt = null;
@@ -420,9 +550,7 @@ export class BotanicaEngine implements SoundEngine {
     if (now < this.nextPhraseAt) return;
     this.nextPhraseAt = now + gap;
     if (!this.deps.store.ready('keys')) return;
-    this.deps.piano.phrase(
-      makePhrase(this.rng, keyPitchClass(this.params.key), this.currentTones()),
-    );
+    this.deps.piano.phrase(makePhrase(this.rng, this.keyPc(), this.currentTones()));
   }
 
   /** 面板改了 params 之後呼叫：把各層的開關、音量推下去。調是每次事件即時讀的。 */
@@ -435,6 +563,8 @@ export class BotanicaEngine implements SoundEngine {
       ['drums', this.deps.drums],
       ['piano', this.deps.piano],
       ['pad', this.deps.pad],
+      ['bass', this.deps.bass],
+      ['chop', this.deps.chop],
     ];
     for (const [name, layer] of layers) {
       layer.setEnabled(this.params[name].enabled);
@@ -448,6 +578,13 @@ export class BotanicaEngine implements SoundEngine {
       this.everTree.clear();
     }
     this.treesWereOn = this.params.trees.enabled;
+    // 換氣氛：四段歸零、低音收掉、整體低通回到該氣氛的起點
+    if (this.params.mood !== this.lastMood) {
+      this.lastMood = this.params.mood;
+      this.machine.reset();
+      this.deps.bass.stop(0.3);
+      this.deps.output?.setTone?.(this.dark ? STAGE_TONE_HZ.still : OPEN_TONE_HZ, 0.3);
+    }
   }
 
   setVolume(v: number): void {
@@ -465,8 +602,8 @@ export class BotanicaEngine implements SoundEngine {
     this.timer = null;
     this.stopTick?.();
     this.stopTick = null;
-    const { bed, bloom, grains, drips, drums, piano, pad } = this.deps;
-    for (const l of [bed, bloom, grains, drips, drums, piano, pad]) l.dispose();
+    const { bed, bloom, grains, drips, drums, piano, pad, bass, chop } = this.deps;
+    for (const l of [bed, bloom, grains, drips, drums, piano, pad, bass, chop]) l.dispose();
     this.deps.output?.dispose();
   }
 

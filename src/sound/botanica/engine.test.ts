@@ -3,7 +3,7 @@ import type { GrowthEvent } from '../../growth/types';
 import type { StrokePoint } from '../../strokes/types';
 import { BotanicaEngine, type EngineDeps } from './engine';
 import type { SampleRole } from './manifest';
-import { defaultBotanicaParams, freshBotanicaParams } from './params';
+import { applyMood, defaultBotanicaParams, freshBotanicaParams } from './params';
 import { DEFAULT_RECIPE } from './recipe';
 
 const fake = () => {
@@ -63,6 +63,23 @@ const fake = () => {
         phrases.push([...n]);
         calls.push(`piano ${n.length}`);
       },
+    },
+    bass: {
+      ...layer,
+      note: (midi, o) => calls.push(`bass ${midi}${o.at === undefined ? '' : ' @bar'}`),
+      stop: () => calls.push('bass.stop'),
+    },
+    chop: {
+      ...layer,
+      setLowpass: () => {},
+      grain: (id, o) => calls.push(`chop ${id} db=${o.gainDb}`),
+    },
+    output: {
+      start: async () => {},
+      setVolume: () => {},
+      dispose: () => {},
+      cut: (_at, d) => calls.push(`cut ${d.toFixed(2)}`),
+      setTone: (hz) => calls.push(`tone ${hz}`),
     },
     store: { ready: (r) => ready.has(r), loadRole: async () => {} },
     now: () => t,
@@ -641,4 +658,203 @@ test('第四個聲部不再拉高八度：四株的顆粒位移都在 ±7 內', 
   const shifts = f.calls.filter((c) => c.startsWith('grain ')).map(shift);
   expect(shifts.length).toBeGreaterThan(0);
   for (const x of shifts) expect(Math.abs(x)).toBeLessThanOrEqual(7);
+});
+
+// ── 暗：四段起伏 ─────────────────────────────────────────────
+
+const dark = () => {
+  const p = calm();
+  applyMood(p, 'dark');
+  return p;
+};
+/** 跑 n 個完整小節（每小節 16 格），從第 from 小節開始 */
+const runBars = (f: ReturnType<typeof fake>, n: number, from = 0) => {
+  for (let b = from; b < from + n; b++) for (let s = 0; s < 16; s++) f.sixteenth(s, b);
+};
+const NEW = /^(bass|chop|cut)/;
+
+test('明：怎麼畫都不呼叫低音、切碎、切斷；stage 永遠是 still', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(calm(), f.deps);
+  await e.start();
+  e.setHeat(0.9);
+  for (let i = 0; i < 6; i++) {
+    e.onPlantStart(i + 1);
+    f.tick(2000);
+    runBars(f, 4, i * 4);
+  }
+  expect(f.calls.filter((c) => NEW.test(c))).toEqual([]);
+  expect(f.calls.filter((c) => /^tone /.test(c))).toEqual([]);
+  expect(e.stage()).toBe('still');
+});
+
+test('暗、沒放筆：停在靜，不呼叫低音與切碎', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(dark(), f.deps);
+  await e.start();
+  e.setHeat(0);
+  runBars(f, 8);
+  expect(e.stage()).toBe('still');
+  expect(f.calls.filter((c) => NEW.test(c))).toEqual([]);
+});
+
+test('暗、從靜放開一筆：立刻進醞釀，A 小調的 i —— 低音 45、弦樂墊在低音域', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(dark(), f.deps);
+  await e.start();
+  e.setHeat(0);
+  e.onPlantStart(1);
+  expect(e.stage()).toBe('brew');
+  expect(f.calls).toContain('bass 45');
+  expect(f.calls).toContain('pad 45,48,52 v=1.00');
+});
+
+test('暗、醞釀：每放一筆一個低音，和弦 i ↔ VI 來回', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(dark(), f.deps);
+  await e.start();
+  e.setHeat(0.2);
+  for (let i = 0; i < 4; i++) {
+    e.onPlantStart(i + 1);
+    f.tick(2000);
+  }
+  expect(f.calls.filter((c) => /^bass \d/.test(c))).toEqual([
+    'bass 45',
+    'bass 41',
+    'bass 45',
+    'bass 41',
+  ]);
+});
+
+test('暗：整句素材照關係大調移（D 小調 → F，位移 5；A 小調位移 0）', async () => {
+  for (const [key, want] of [
+    ['A', 0],
+    ['D', 5],
+  ] as const) {
+    const f = fake();
+    const p = dark();
+    p.key = key;
+    p.randomness = 1;
+    const e = new BotanicaEngine(p, f.deps);
+    await e.start();
+    for (let i = 1; i <= 40; i++) {
+      e.onPlantStart(i);
+      f.tick(2000);
+    }
+    const blooms = f.calls.filter((c) => /^bloom strings/.test(c));
+    expect(blooms.length).toBeGreaterThan(0);
+    for (const c of blooms) expect(shift(c)).toBe(want);
+  }
+});
+
+test('暗：放開時熱度過門檻 → 下一個小節線進推高，低音跟著小節走', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(dark(), f.deps);
+  await e.start();
+  e.setHeat(0.7);
+  e.onPlantStart(1);
+  expect(e.stage()).toBe('brew');
+  f.sixteenth(0, 0);
+  expect(e.stage()).toBe('surge');
+  expect(f.calls).toContain('tone 6000');
+  f.calls.length = 0;
+  runBars(f, 3, 1);
+  expect(f.calls.filter((c) => c === 'bass 45 @bar').length).toBeGreaterThanOrEqual(3);
+});
+
+test('暗：推高到上限就放掉 —— 切斷一次（1–2 拍）、低音停、之後 8 小節沒有低音', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(dark(), f.deps);
+  await e.start();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  let bar = 0;
+  f.sixteenth(0, bar++); // → surge
+  while (e.stage() === 'surge' && bar < 30) runBars(f, 1, bar++);
+  expect(e.stage()).toBe('release');
+  expect(bar).toBeGreaterThanOrEqual(13);
+  expect(bar).toBeLessThanOrEqual(22);
+  expect(f.calls).toContain('bass.stop');
+  expect(f.calls).toContain('tone 1500');
+  const beat = 60 / e.bpm;
+  const big = f.calls
+    .filter((c) => /^cut /.test(c))
+    .map((c) => Number(c.slice(4)))
+    .filter((d) => d >= beat * 0.99);
+  expect(big.length).toBe(1);
+  expect(big[0]).toBeLessThanOrEqual(beat * 2 + 0.01);
+  f.calls.length = 0;
+  runBars(f, 7, bar);
+  expect(f.calls.filter((c) => /^bass \d/.test(c))).toEqual([]);
+  expect(f.calls.filter((c) => /^piano 1$/.test(c)).length).toBe(1); // 一個高音的點
+});
+
+test('放掉期間放筆：綻放照響但小聲、不呼叫低音、不會提前推高', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(dark(), f.deps);
+  await e.start();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  let bar = 0;
+  f.sixteenth(0, bar++);
+  while (e.stage() === 'surge' && bar < 30) runBars(f, 1, bar++);
+  f.tick(5000);
+  f.calls.length = 0;
+  e.onPlantStart(2);
+  expect(f.calls.filter((c) => /^bass \d/.test(c))).toEqual([]);
+  expect(f.calls.some((c) => /^pad .* v=0\.50$/.test(c))).toBe(true);
+  runBars(f, 2, bar);
+  expect(e.stage()).toBe('release');
+});
+
+test('推高中切回明：低音停、整體低通全開、之後不再呼叫新的層', async () => {
+  const f = fake();
+  const p = dark();
+  const e = new BotanicaEngine(p, f.deps);
+  await e.start();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  f.sixteenth(0, 0);
+  expect(e.stage()).toBe('surge');
+  f.calls.length = 0;
+  applyMood(p, 'light');
+  e.applyParams();
+  expect(f.calls).toContain('bass.stop');
+  expect(f.calls).toContain('tone 20000');
+  expect(e.stage()).toBe('still');
+  f.calls.length = 0;
+  runBars(f, 4, 1);
+  e.onPlantStart(2);
+  expect(f.calls.filter((c) => NEW.test(c))).toEqual([]);
+});
+
+test('暗：鋼琴句只在推高彈；鐘聲顆粒比明小 6 dB', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(dark(), f.deps);
+  await e.start();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  for (let i = 0; i < 200; i++) {
+    f.tick(500);
+    e.poll();
+  }
+  expect(f.calls.filter((c) => /^piano /.test(c))).toEqual([]); // 還在醞釀
+  // 丁香三個深度都用鐘（押花樹的深度 2 是鋼琴）
+  const bells = (params: ReturnType<typeof calm>) => {
+    const g = fake();
+    const en = new BotanicaEngine(params, g.deps);
+    en.onPlantStart(1, '丁香');
+    for (let i = 0; i < 60; i++) {
+      g.tick(400);
+      en.onGrowth(ev(2), '丁香');
+    }
+    return g.calls
+      .filter((c) => /^grain bell/.test(c))
+      .map((c) => Number(/db=(-?[\d.]+)/.exec(c)?.[1]));
+  };
+  const light = bells(calm());
+  const dk = bells(dark());
+  expect(light.length).toBeGreaterThan(0);
+  expect(dk.length).toBe(light.length);
+  dk.forEach((d, i) => expect(d).toBeCloseTo((light[i] as number) - 6));
 });
