@@ -856,5 +856,5 @@ test('暗：鋼琴句只在推高彈；鐘聲顆粒比明小 6 dB', async () => 
   const dk = bells(dark());
   expect(light.length).toBeGreaterThan(0);
   expect(dk.length).toBe(light.length);
-  dk.forEach((d, i) => expect(d).toBeCloseTo((light[i] as number) - 6));
+  expect(dk).toEqual(light.map((d) => d - 6));
 });
