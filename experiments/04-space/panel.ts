@@ -3,7 +3,7 @@ import type { BrushPalette } from '../../src/color/nippon';
 import type { ArcParams } from '../../src/growth/arc';
 import type { Growth3DParams } from '../../src/growth/branching3d';
 import { type HandSettings, handSettingsUI } from '../../src/input/handControls';
-import type { BotanicaParams } from '../../src/sound/botanica/params';
+import { applyMood, type BotanicaParams, type Mood } from '../../src/sound/botanica/params';
 import { KEY_NAMES, type KeyName } from '../../src/sound/theory/keys';
 import {
   button,
@@ -169,7 +169,21 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       },
       parent,
     );
-    section(panel, '調', parent);
+    segmented<Mood>(
+      panel,
+      [
+        { label: '明', value: 'light' },
+        { label: '暗', value: 'dark' },
+      ],
+      () => b.mood,
+      (v) => {
+        // 換氣氛時調與鼓的開關跟著換成該氣氛的預設
+        applyMood(b, v);
+        changed();
+      },
+      parent,
+    );
+    section(panel, '調（暗：選的是小調主音）', parent);
     const label = (k: KeyName) => k.replace('b', '♭');
     for (const row of [KEY_NAMES.slice(0, 6), KEY_NAMES.slice(6)]) {
       segmented<KeyName>(
@@ -192,6 +206,8 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       ['偶發：水滴、glitch', 'drips'],
       ['鼓：畫得越熱鬧越近', 'drums'],
       ['鋼琴：熱起來時隨手彈', 'piano'],
+      ['低音：跟著和弦（暗）', 'bass'],
+      ['切碎：glitch 當節奏（暗）', 'chop'],
     ] as const) {
       section(panel, name, parent);
       toggle(panel, '開', b[key], 'enabled', changed, parent);
@@ -208,6 +224,10 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       changed,
       parent,
     );
+    section(panel, '起伏（暗）：靜 → 醞釀 → 推高 → 放掉', parent);
+    slider(panel, '推高最短（小節）', b.arc, 'surgeMinBars', 4, 32, 1, changed, parent);
+    slider(panel, '推高最長（小節）', b.arc, 'surgeMaxBars', 4, 32, 1, changed, parent);
+    slider(panel, '放掉（小節）', b.arc, 'releaseBars', 2, 16, 1, changed, parent);
     section(panel, '俳句：一株一個節奏物件（押花樹）', parent);
     toggle(panel, '開', b.trees, 'enabled', changed, parent);
     slider(panel, '同時幾株（0 = 跟熱度）', b.trees, 'maxActive', 0, 6, 1, changed, parent);

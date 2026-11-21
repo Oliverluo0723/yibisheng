@@ -23,8 +23,10 @@ import {
 } from '../../src/render/backdrop';
 import { orbitOffset } from '../../src/render/orbit';
 import { createBotanicaEngine, freshBotanicaParams } from '../../src/sound/botanica';
+import { applyMood } from '../../src/sound/botanica/params';
 import type { SoundEngine, WitherEvent } from '../../src/sound/engine';
 import { Heat } from '../../src/sound/theory/heat';
+import type { Stage } from '../../src/sound/theory/stage';
 import { WebAudioEngine } from '../../src/sound/webaudio';
 import { analyzeGesture, type GestureSample } from '../../src/strokes/gesture';
 import type { Thumb } from '../../src/ui/panels';
@@ -40,6 +42,12 @@ import {
 } from './plantView';
 import { GrassView, type Grower, LILY_RED, LilacView, LilyView, StockView } from './species';
 
+/** 04 的聲音預設是「暗」（明＝原本的聲音，面板一鍵切回） */
+function darkBotanicaParams() {
+  const p = freshBotanicaParams();
+  applyMood(p, 'dark');
+  return p;
+}
 const state: State = {
   growth: { ...defaultGrowth3DParams },
   grow: { enabled: true },
@@ -50,7 +58,7 @@ const state: State = {
   fall: { ...defaultFallStyle },
   arc: { ...defaultArcParams },
   view: { autoRotate: false, rotateSpeed: 0.6, fog: 0.08, shadow: 0.22 },
-  sound: { enabled: true, volume: 0.8, engine: 'botanica', botanica: freshBotanicaParams() },
+  sound: { enabled: true, volume: 0.8, engine: 'botanica', botanica: darkBotanicaParams() },
   bg: { choice: BG_PAPER },
   hand: defaultHandSettings(),
 };
@@ -581,18 +589,33 @@ const heatEl = {
 };
 let heatShown = -1;
 let dryShown = -1;
-function renderHeat(h: number, drySeconds: number) {
+let stageShown: Stage | null = null;
+const STAGE_LABEL: Record<Stage, string> = {
+  still: '靜',
+  brew: '醞釀',
+  surge: '推高',
+  release: '放掉',
+};
+/** 熱度條後面顯示的段：只有 Botanica 的「暗」才有 */
+function soundStage(): Stage | null {
+  return state.sound.engine === 'botanica' && state.sound.botanica.mood === 'dark'
+    ? botanica.stage()
+    : null;
+}
+function renderHeat(h: number, drySeconds: number, stage: Stage | null) {
   const arc = state.arc;
   heatEl.root.hidden = !arc.enabled;
   if (!arc.enabled) return;
   const shown = Math.round(h * 100);
   const dry = Math.floor(drySeconds);
-  if (shown === heatShown && dry === dryShown) return;
+  if (shown === heatShown && dry === dryShown && stage === stageShown) return;
   heatShown = shown;
   dryShown = dry;
+  stageShown = stage;
   heatEl.fill.style.width = `${shown}%`;
   heatEl.tick.style.left = `${arc.threshold * 100}%`;
-  heatEl.num.textContent = `${(shown / 100).toFixed(2)}${dry > 0 ? `　枯 ${dry}s` : ''}`;
+  const stageText = stage ? `　${STAGE_LABEL[stage]}` : '';
+  heatEl.num.textContent = `${(shown / 100).toFixed(2)}${stageText}${dry > 0 ? `　枯 ${dry}s` : ''}`;
   heatEl.root.classList.toggle('burst', h >= arc.threshold);
 }
 
@@ -745,6 +768,8 @@ renderer.setAnimationLoop((now: number) => {
   };
   // 鼓、鋼琴、俳句都吃畫面這份熱度（筆重枝葉輕）
   botanica.setHeat(heat.value(now));
+  // 推高的門檻和畫面的翻面門檻是同一個
+  state.sound.botanica.arc.threshold = state.arc.threshold;
   witherClock.opts.graceMs = state.wither.graceSec * 1000;
   witherClock.opts.heatThreshold = state.wither.heatThreshold;
   const dry = witherClock.tick(now, heat.value(now));
@@ -783,7 +808,7 @@ renderer.setAnimationLoop((now: number) => {
   // 畫畫時、剛轉過鏡頭的 3 秒內不自轉
   controls.autoRotate = state.view.autoRotate && !drawing && now - lastInteract > 3000;
   controls.update();
-  renderHeat(heat.value(now), dry);
+  renderHeat(heat.value(now), dry, soundStage());
   renderer.render(scene, camera);
 });
 
