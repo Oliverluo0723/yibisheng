@@ -95,6 +95,22 @@ export interface PianoLayer extends Layer {
   phrase(notes: readonly PianoNote[]): void;
 }
 
+export type BassOpts = {
+  attack: number;
+  hold: number;
+  release: number;
+  velocity: number;
+  /** 出聲時間（AudioContext 秒）；省略＝現在 */
+  at?: number;
+};
+
+/** 暗：合成低音，同時只有一個音 */
+export interface BassLayer extends Layer {
+  /** 新音進來，舊音在 0.1 秒內淡出 */
+  note(midi: number, opts: BassOpts): void;
+  stop(releaseSec: number, at?: number): void;
+}
+
 export interface SampleStore {
   ready(role: SampleRole): boolean;
   loadRole(role: SampleRole): Promise<void>;

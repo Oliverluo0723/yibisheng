@@ -45,6 +45,10 @@ export type EngineOutput = {
   start(): Promise<void>;
   setVolume(v: number): void;
   dispose(): void;
+  /** 乾聲在 at（AudioContext 秒）抽掉 durationSec 秒 */
+  cut?(at: number, durationSec: number): void;
+  /** 整體低通 */
+  setTone?(hz: number, rampSec: number): void;
 };
 
 export type EngineDeps = {

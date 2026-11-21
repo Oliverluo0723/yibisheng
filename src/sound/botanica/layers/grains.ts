@@ -2,6 +2,7 @@ import * as Tone from 'tone';
 import type { Bus } from '../audio/bus';
 import type { Loader } from '../audio/loader';
 import { GrainPool } from '../audio/voices';
+import type { LayerName } from '../params';
 import { LayerBase } from './base';
 import type { GrainLayer, GrainOpts } from './types';
 
@@ -18,8 +19,9 @@ export class Grains extends LayerBase implements GrainLayer {
   constructor(
     bus: Bus,
     private readonly loader: Loader,
+    name: LayerName = 'grains',
   ) {
-    super(bus, 'grains');
+    super(bus, name);
     this.filter.connect(this.out);
     this.filter.connect(this.sendLevel);
     this.sendLevel.connect(this.wet);

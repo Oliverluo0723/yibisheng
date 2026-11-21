@@ -1,10 +1,25 @@
 import type { KeyName } from '../theory/keys';
+import { defaultStageOpts, type StageOpts } from '../theory/stage';
 
 export type LayerParams = { enabled: boolean; volume: number };
-export type LayerName = 'bed' | 'bloom' | 'pad' | 'grains' | 'drips' | 'drums' | 'piano';
+export type LayerName =
+  | 'bed'
+  | 'bloom'
+  | 'pad'
+  | 'grains'
+  | 'drips'
+  | 'drums'
+  | 'piano'
+  | 'bass'
+  | 'chop';
+
+/** light = 原本的聲音；dark = 低音、小調、切碎、四段起伏 */
+export type Mood = 'light' | 'dark';
 
 /** 面板直接綁這個物件；改完呼叫 BotanicaEngine.applyParams()。 */
 export type BotanicaParams = {
+  mood: Mood;
+  /** light：大調的主音；dark：小調的主音 */
   key: KeyName;
   /** 每筆隨機幅度 0..1 */
   randomness: number;
@@ -17,6 +32,12 @@ export type BotanicaParams = {
   drips: LayerParams;
   drums: LayerParams;
   piano: LayerParams;
+  /** 暗：合成低音 */
+  bass: LayerParams;
+  /** 暗：切碎（glitch 當節奏） */
+  chop: LayerParams;
+  /** 暗：四段起伏；threshold 由畫面的翻面門檻同步過來 */
+  arc: StageOpts & { threshold: number };
   /** 俳句：一株押花樹一個節奏物件 */
   trees: {
     enabled: boolean;
@@ -28,6 +49,7 @@ export type BotanicaParams = {
 };
 
 export const defaultBotanicaParams: BotanicaParams = {
+  mood: 'light',
   key: 'C',
   randomness: 0.7,
   bed: { enabled: true, volume: 0.25 },
@@ -37,10 +59,20 @@ export const defaultBotanicaParams: BotanicaParams = {
   drips: { enabled: true, volume: 0.6 },
   drums: { enabled: true, volume: 0.5 },
   piano: { enabled: true, volume: 0.5 },
+  bass: { enabled: true, volume: 0.6 },
+  chop: { enabled: true, volume: 0.5 },
+  arc: { ...defaultStageOpts, threshold: 0.6 },
   trees: { enabled: true, maxActive: 0, density: 1 },
 };
 
 /** 深拷貝一份預設值（巢狀物件不共用）。 */
 export function freshBotanicaParams(): BotanicaParams {
   return structuredClone(defaultBotanicaParams);
+}
+
+/** 切換氣氛並套上那個氣氛的預設：dark → 調 A、鼓關；light → 調 C、鼓開。其他欄位不動 */
+export function applyMood(p: BotanicaParams, mood: Mood): void {
+  p.mood = mood;
+  p.key = mood === 'dark' ? 'A' : 'C';
+  p.drums.enabled = mood !== 'dark';
 }
