@@ -3,14 +3,27 @@ import type { GrainOpts } from '../layers/types';
 
 type Voice = { player: Tone.GrainPlayer; panner: Tone.Panner; gain: Tone.Gain; startedAt: number };
 
+/**
+ * overlap：GrainPlayer 每顆的淡入（也是顆與顆的交疊）；fadeOutSec：切片尾巴的淡出。
+ * 預設給顆粒用（柔）；切碎要 5 ms 左右，不然 0.05–0.15 秒的切片大半被淡入吃掉。
+ */
+export type GrainPoolOpts = { overlap?: number; fadeOutSec?: number };
+
 /** 固定大小的 GrainPlayer 池；滿了就搶最舊的那個。 */
 export class GrainPool {
   private readonly voices: Voice[] = [];
+  private readonly fadeOutSec: number;
 
   /** out = 乾聲；send = 送殘響（顆粒也要糊進同一個空間，不能是乾乾的「叮」）；省略 = 由 out 之後的節點自己分 */
-  constructor(out: Tone.ToneAudioNode, send: Tone.ToneAudioNode | undefined, size = 8) {
+  constructor(
+    out: Tone.ToneAudioNode,
+    send: Tone.ToneAudioNode | undefined,
+    size = 8,
+    opts: GrainPoolOpts = {},
+  ) {
+    this.fadeOutSec = opts.fadeOutSec ?? 0.05;
     for (let i = 0; i < size; i++) {
-      const player = new Tone.GrainPlayer({ grainSize: 0.2, overlap: 0.1 });
+      const player = new Tone.GrainPlayer({ grainSize: 0.2, overlap: opts.overlap ?? 0.1 });
       const panner = new Tone.Panner(0);
       const gain = new Tone.Gain(1);
       player.chain(panner, gain, out);
@@ -37,7 +50,8 @@ export class GrainPool {
       dur !== undefined ? (opts.offsetFrac ?? 0) * Math.max(0, buffer.duration - dur) : 0;
     v.player.start(now + 0.01, offset);
     if (dur !== undefined) {
-      v.gain.gain.setValueAtTime(Tone.dbToGain(opts.gainDb), now + 0.01 + dur - 0.05);
+      const fade = Math.min(this.fadeOutSec, dur / 2);
+      v.gain.gain.setValueAtTime(Tone.dbToGain(opts.gainDb), now + 0.01 + dur - fade);
       v.gain.gain.linearRampToValueAtTime(0, now + 0.01 + dur);
       v.player.stop(now + 0.01 + dur);
     }

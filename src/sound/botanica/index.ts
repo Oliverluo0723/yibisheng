@@ -69,7 +69,8 @@ export function createBotanicaEngine(params: BotanicaParams): BotanicaEngine {
       grains: new Grains(bus, loader),
       drips: new Drips(bus, loader, layerRng),
       bass: new Bass(bus),
-      chop: new Grains(bus, loader, 'chop'),
+      // 切碎：5 ms 的淡入淡出，切片才是「切」不是「鼓起來」
+      chop: new Grains(bus, loader, 'chop', { overlap: 0.005, fadeOutSec: 0.005 }),
     };
   };
   return new BotanicaEngine(params, {

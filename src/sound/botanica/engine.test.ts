@@ -938,3 +938,27 @@ test('素材沒載好不出聲：不丟錯；載好之後下一個小節線起�
   runBars(f, 3, 4);
   expect(chops(f).length).toBeGreaterThan(0);
 });
+
+test('放掉期間紫羅蘭的鋼琴分解和弦也變小聲（力度減半）', async () => {
+  const run = async (toRelease: boolean) => {
+    const f = fake();
+    const e = new BotanicaEngine(dark(), f.deps);
+    await e.start();
+    e.setHeat(0.9);
+    e.onPlantStart(1);
+    let bar = 0;
+    f.sixteenth(0, bar++);
+    if (toRelease) while (e.stage() === 'surge' && bar < 30) runBars(f, 1, bar++);
+    f.tick(5000);
+    f.phrases.length = 0;
+    e.onPlantStart(2, '紫羅蘭');
+    return { stage: e.stage(), v: f.phrases[0]?.map((n) => n.velocity) ?? [] };
+  };
+  const surge = await run(false);
+  const rel = await run(true);
+  expect(surge.stage).toBe('surge');
+  expect(rel.stage).toBe('release');
+  expect(surge.v.length).toBeGreaterThan(0);
+  expect(rel.v.length).toBe(surge.v.length);
+  for (const x of rel.v) expect(x).toBeLessThanOrEqual(0.2 + 1e-9); // 原本 0.2–0.4，減半後 ≤ 0.2
+});

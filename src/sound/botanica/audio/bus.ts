@@ -42,10 +42,11 @@ export class Bus {
   /** 乾聲在 at 抽掉 durationSec 秒（8 ms 滑下、30 ms 滑回，不會爆音）；殘響照響 */
   cut(at: number, durationSec: number): void {
     const g = this.dry.gain;
-    const t = Math.max(at, Tone.now());
+    // at 是拍子時間，只防排到過去（見 bass.ts 的 startTime）
+    const t = Math.max(at, Tone.immediate());
     const end = t + Math.max(0.01, durationSec);
-    g.cancelScheduledValues(t);
-    g.setValueAtTime(1, t);
+    // 從當下的值滑下去：前一個切斷可能還沒滑回 1，硬設成 1 會在一個取樣內跳上去
+    g.cancelAndHoldAtTime(t);
     g.linearRampToValueAtTime(0, t + 0.008);
     g.setValueAtTime(0, end);
     g.linearRampToValueAtTime(1, end + 0.03);

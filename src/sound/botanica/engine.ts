@@ -305,7 +305,10 @@ export class BotanicaEngine implements SoundEngine {
     }
     if (r.colour === 'keys') {
       if (!this.deps.store.ready('keys')) return false;
-      this.deps.piano.phrase(brokenChord(this.rng, chordMidis(keyPc, tones, 'mid')));
+      const notes = brokenChord(this.rng, chordMidis(keyPc, tones, 'mid'));
+      // 放掉期間的筆：和其他綻放一樣小聲
+      const k = this.dark && this.machine.stage === 'release' ? 0.5 : 1;
+      this.deps.piano.phrase(notes.map((n) => ({ ...n, velocity: n.velocity * k })));
       return true;
     }
     if (r.colour === 'cluster') {
