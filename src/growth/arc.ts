@@ -62,6 +62,7 @@ export function arcGrowth(base: Growth3DParams, heat: number, arc: ArcParams): G
     maxTips: Math.max(1, Math.round(base.maxTips * Math.min(a, 1.5))),
     branchChance: clamp01(base.branchChance * a),
     maxDepth: Math.max(1, base.maxDepth + depthShift),
-    speed: base.speed * (0.6 + 0.4 * a),
+    // 冷的時候慢一點；翻面只長得多、不長得快（使用者：「押花樹長太快了」）
+    speed: base.speed * Math.min(1, 0.6 + 0.4 * a),
   };
 }

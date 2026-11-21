@@ -18,7 +18,7 @@ test('關掉就等於沒接：倍率 1、參數原封不動', () => {
   expect(arcGrowth(defaultGrowth3DParams, 0.9, off)).toEqual(defaultGrowth3DParams);
 });
 
-test('生長參數跟著倍率走：冷時芽少、層淺、慢；翻面時芽多、層深、快', () => {
+test('生長參數跟著倍率走：冷時芽少、層淺、慢；翻面時芽多、層深，但不更快', () => {
   const base = defaultGrowth3DParams;
   const cold = arcGrowth(base, 0, arc);
   expect(cold.tipsPerStroke).toBeLessThan(base.tipsPerStroke);
@@ -30,7 +30,9 @@ test('生長參數跟著倍率走：冷時芽少、層淺、慢；翻面時芽�
   expect(hot.tipsPerStroke).toBeGreaterThan(base.tipsPerStroke);
   expect(hot.maxTips).toBeGreaterThan(base.maxTips);
   expect(hot.maxDepth).toBe(base.maxDepth + 1);
-  expect(hot.speed).toBeGreaterThan(base.speed);
+  // 使用者：「押花樹長太快了」→ 翻面只長得多，不長得快
+  expect(hot.speed).toBe(base.speed);
+  expect(arcGrowth(base, 1, arc).speed).toBe(base.speed);
   expect(hot.leafEvery).toBe(base.leafEvery);
   expect(hot.branchChance).toBeLessThanOrEqual(1);
   expect(hot.life).toBe(base.life);
