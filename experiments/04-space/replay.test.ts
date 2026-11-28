@@ -154,7 +154,6 @@ test('applyGroups 原地寫入、物件還是同一個', () => {
   (g.sound as { sound: { volume: number } }).sound.volume = 0.123;
   (g.shape as { clap: { speed: number } }).clap.speed = 4;
   (g.background as { bg: { solid: string } }).bg.solid = '#abcdef';
-  delete (g.sound as { sound: { ritual: { [k: string]: unknown } } }).sound.ritual.extras;
   applyGroups(s, g);
   expect(s.fx).toBe(refs.fx);
   expect(s.sound).toBe(refs.sound);
@@ -165,7 +164,6 @@ test('applyGroups 原地寫入、物件還是同一個', () => {
   expect(s.sound.volume).toBe(0.123);
   expect(s.clap.speed).toBe(4);
   expect(s.bg.solid).toBe('#abcdef');
-  expect('extras' in s.sound.ritual).toBe(false);
   // 深拷貝：之後改 snapshot 不影響 state
   (g.sound as { sound: { volume: number } }).sound.volume = 0.9;
   expect(s.sound.volume).toBe(0.123);
@@ -236,4 +234,16 @@ test('不認得的鍵不寫', () => {
   const choice = s.bg.choice;
   applyGroups(s, JSON.parse('{"shape":{"bg":{"choice":"x"}}}'));
   expect(s.bg.choice).toBe(choice);
+});
+
+test('檔案裡沒有的鍵留著現在的值', () => {
+  const s = defaultState();
+  const extras = s.sound.ritual.extras;
+  const g = groupsOf(s, 0);
+  // 舊的檔：那時還沒有這個設定
+  delete (g.sound as { sound: { ritual: { [k: string]: unknown } } }).sound.ritual.extras;
+  (g.sound as { sound: { volume: number } }).sound.volume = 0.321;
+  applyGroups(s, g);
+  expect(s.sound.ritual.extras).toBe(extras);
+  expect(s.sound.volume).toBe(0.321);
 });

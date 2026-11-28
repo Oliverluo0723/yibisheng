@@ -135,14 +135,13 @@ const kindOf = (x: unknown): string =>
 /**
  * 原地寫入：現有的物件保持同一個（別處握著參照）；陣列與純值直接換成（已深拷貝的）新值。
  * 只寫 host 自己已經有的鍵、而且種類要一樣（物件／陣列／純值的型別）；不合的整個略過、原值留著。
- * 記錄裡沒有的鍵刪掉（略過的鍵不算沒有，不刪）。
+ * 記錄裡沒有的鍵不刪、留著現在的值（舊的檔沒有後來才加的設定，刪了頁面會壞）。
  */
 function writeInto(host: Record<string, unknown>, key: string, value: unknown): void {
   if (BLOCKED.has(key) || !Object.hasOwn(host, key)) return;
   const cur = host[key];
   if (kindOf(cur) !== kindOf(value)) return;
   if (isPlain(cur) && isPlain(value)) {
-    for (const k of Object.keys(cur)) if (!Object.hasOwn(value, k)) delete cur[k];
     for (const k of Object.keys(value)) writeInto(cur, k, value[k]);
   } else {
     host[key] = value;
