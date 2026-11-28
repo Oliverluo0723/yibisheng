@@ -1,0 +1,179 @@
+/**
+ * 重播的純邏輯：事件時間軸、鏡頭內插、設定五類的取出與寫回、
+ * 以及「照原本，碰了就換你」的接管判斷（spec §4.4）。不碰 three.js、不碰 DOM。
+ */
+import type { V3 } from '../../src/growth/branching3d';
+import type { State } from './panel';
+import type { CameraSample, PerfEvent, SettingsGroup, SettingsSnapshot } from './performance';
+import { SETTINGS_GROUPS } from './performance';
+
+/** 這些事件屬於某一筆 */
+const STROKE_TAIL = new Set(['seg', 'speed', 'lift', 'finish', 'remove']);
+
+export class Timeline {
+  private readonly events: PerfEvent[];
+  private readonly given: boolean[];
+  /** 下一個可能還沒給過的位置（前面都給過了） */
+  private cursor = 0;
+
+  constructor(events: readonly PerfEvent[]) {
+    // 穩定排序：同時間保持原順序
+    this.events = events
+      .map((e, i) => ({ e, i }))
+      .sort((a, b) => a.e.t - b.e.t || a.i - b.i)
+      .map((x) => x.e);
+    this.given = this.events.map(() => false);
+  }
+
+  /** t 以前（含）還沒給過的事件，照順序 */
+  due(t: number): PerfEvent[] {
+    const out: PerfEvent[] = [];
+    for (let i = this.cursor; i < this.events.length; i++) {
+      if (this.events[i].t > t) break;
+      if (!this.given[i]) {
+        this.given[i] = true;
+        out.push(this.events[i]);
+      }
+    }
+    this.advance();
+    return out;
+  }
+
+  get done(): boolean {
+    return this.cursor >= this.events.length;
+  }
+
+  /** 還沒給過、屬於這一筆（seg、speed、lift、finish、remove）的事件，拿走並回傳 */
+  takeStroke(no: number): PerfEvent[] {
+    const out: PerfEvent[] = [];
+    for (let i = this.cursor; i < this.events.length; i++) {
+      const e = this.events[i];
+      if (this.given[i] || !STROKE_TAIL.has(e.type)) continue;
+      if ('no' in e && e.no === no) {
+        this.given[i] = true;
+        out.push(e);
+      }
+    }
+    this.advance();
+    return out;
+  }
+
+  private advance(): void {
+    while (this.cursor < this.events.length && this.given[this.cursor]) this.cursor++;
+  }
+}
+
+/** 線性內插；t 在頭尾之外取頭尾；沒有樣本回 null */
+export function cameraAt(
+  samples: readonly CameraSample[],
+  t: number,
+): { p: V3; target: V3 } | null {
+  if (samples.length === 0) return null;
+  const at = (c: CameraSample) => ({
+    p: { x: c[1], y: c[2], z: c[3] },
+    target: { x: c[4], y: c[5], z: c[6] },
+  });
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  if (t <= first[0]) return at(first);
+  if (t >= last[0]) return at(last);
+  // 二分找第一個 > t 的樣本
+  let lo = 1;
+  let hi = samples.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid][0] > t) hi = mid;
+    else lo = mid + 1;
+  }
+  const a = samples[lo - 1];
+  const b = samples[lo];
+  const k = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
+  const m = (i: number) => a[i] + (b[i] - a[i]) * k;
+  return { p: { x: m(1), y: m(2), z: m(3) }, target: { x: m(4), y: m(5), z: m(6) } };
+}
+
+/** 從 state 和紙色取五類（深拷貝） */
+export function groupsOf(s: State, palette: number): SettingsSnapshot {
+  return structuredClone({
+    shape: {
+      growth: s.growth,
+      grow: s.grow,
+      species: s.species,
+      arc: s.arc,
+      wither: s.wither,
+      fall: s.fall,
+      leaf: s.leaf,
+      stem: s.stem,
+      clap: s.clap,
+    },
+    background: { bg: s.bg, palette },
+    effects: { fx: s.fx, listen: s.listen },
+    scene: { view: s.view, space: s.space },
+    sound: { sound: s.sound },
+  });
+}
+
+/** 把給的那幾類寫回 state（深拷貝）；回傳寫進去的紙色（background 有給時），沒給回 null */
+export function applyGroups(s: State, groups: Partial<SettingsSnapshot>): number | null {
+  const target = s as unknown as Record<string, unknown>;
+  let palette: number | null = null;
+  for (const g of SETTINGS_GROUPS) {
+    const value = groups[g];
+    if (value === undefined) continue;
+    const copy = structuredClone(value) as Record<string, unknown>;
+    if (g === 'background') {
+      palette = copy.palette as number;
+      target.bg = copy.bg;
+    } else {
+      for (const k of Object.keys(copy)) target[k] = copy[k];
+    }
+  }
+  return palette;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** 重播時哪幾類被看的人接管了；形狀類永遠不算（下一次套記錄時蓋回去） */
+export class Takeover {
+  private lastApplied: Partial<SettingsSnapshot> = {};
+  private readonly _taken = new Set<SettingsGroup>();
+
+  get taken(): ReadonlySet<SettingsGroup> {
+    return this._taken;
+  }
+
+  /** 重播開始：四類都跟記錄；current＝剛套上去的設定 */
+  start(current: SettingsSnapshot): void {
+    this._taken.clear();
+    this.lastApplied = structuredClone(current);
+  }
+
+  /** 每 250 ms：跟上次套上去的比，看的人改過的類變成接管；回傳這次新接管的類 */
+  check(current: SettingsSnapshot): SettingsGroup[] {
+    const fresh: SettingsGroup[] = [];
+    for (const g of SETTINGS_GROUPS) {
+      if (g === 'shape' || this._taken.has(g)) continue;
+      if (!same(current[g], this.lastApplied[g])) {
+        this._taken.add(g);
+        fresh.push(g);
+      }
+    }
+    return fresh;
+  }
+
+  /** 記錄裡的設定事件，濾掉被接管的類 */
+  filter(groups: Partial<SettingsSnapshot>): Partial<SettingsSnapshot> {
+    const out: Partial<SettingsSnapshot> = {};
+    for (const g of SETTINGS_GROUPS) {
+      if (g in groups && !this._taken.has(g)) out[g] = groups[g];
+    }
+    return out;
+  }
+
+  /** filter 後真的套上去了：更新「上次套上去的」 */
+  applied(groups: Partial<SettingsSnapshot>): void {
+    for (const g of SETTINGS_GROUPS) {
+      if (g in groups) this.lastApplied[g] = structuredClone(groups[g]);
+    }
+  }
+}
