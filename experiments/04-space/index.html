@@ -120,6 +120,8 @@
         pointer-events: none;
         font-variant-numeric: tabular-nums;
       }
+      /* 全螢幕收介面時網格留著，它旁邊的小字也留著（H 藏介面時照樣一起藏） */
+      body.hide-hud.fullscreen .grid-tag { opacity: 1; }
       /* 手勢的游標與鏡像小畫面：樣式在 src/input/handControls.ts */
 
       /* ---------- 觸控與窄螢幕（桌機 ≥ 900 px 不受影響；共用元件的部分在 src/ui/panels.css） ---------- */

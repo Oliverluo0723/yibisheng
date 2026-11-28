@@ -154,7 +154,8 @@ body.dark .hand-preview video { opacity: 0.4; }
 .hand-tags .right { text-align: right; }
 .hand-tags .event { color: var(--seal); letter-spacing: 0.3em; text-indent: 0.3em; }
 .hand-tags .event.miss { color: inherit; letter-spacing: 0.12em; text-indent: 0; }
-body.hide-hud .hand-tags { opacity: 0; }
+/* 全螢幕裡介面全收，這行字留著 */
+body.hide-hud:not(.fullscreen) .hand-tags { opacity: 0; }
 body.media .hand-tags { text-shadow: 0 0 4px rgba(255, 255, 255, 0.9), 0 0 10px rgba(255, 255, 255, 0.6); }
 body.media.dark .hand-tags { text-shadow: 0 0 4px rgba(0, 0, 0, 0.9), 0 0 10px rgba(0, 0, 0, 0.6); }
 `;

@@ -1056,13 +1056,14 @@ renderer.setAnimationLoop((now: number) => {
         followGain(state.fx.deform.follow, probe.levels),
         dt / 1000,
     );
-    // 網格是畫的時候的輔助：藏介面（H）和存圖的那一格不畫
+    // 網格是畫的時候的輔助：藏介面（H）和存圖的那一格不畫；全螢幕雖然也收介面，網格留著
+    const body = document.body.classList;
     grid.frame(camera, window.innerWidth, window.innerHeight, {
         show:
             state.view.grid &&
             !saveRequested &&
-            !document.body.classList.contains("hide-hud"),
-        dark: document.body.classList.contains("dark"),
+            (!body.contains("hide-hud") || body.contains("fullscreen")),
+        dark: body.contains("dark"),
     });
     effects.render(state.fx, probe.levels);
     if (saveRequested) {

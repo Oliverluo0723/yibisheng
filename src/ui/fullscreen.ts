@@ -1,11 +1,14 @@
 /**
  * 全螢幕：按鈕或 F 進去，介面（卡片、圓鈕、HUD）全部收起來；Esc 退出（瀏覽器內建），
  * 退出後介面回到進去之前的樣子。全螢幕裡想叫介面回來，照舊按 H。
+ * 網格（04）和右下的手勢小字是畫的時候要看的，全螢幕裡留著（body 多掛 FS 這個 class 給它們認）。
  *
  * iPhone 的 Safari 不給網頁全螢幕（document.fullscreenEnabled 是 false），那裡就不放按鈕。
  */
 
 const HIDE = 'hide-hud';
+/** 全螢幕中掛在 body 上；網格、手勢小字看到它就不跟著 hide-hud 藏 */
+export const FS = 'fullscreen';
 
 export const FULLSCREEN_LABEL = '全螢幕';
 export const FULLSCREEN_TITLE = 'F　全螢幕：介面全部收起來（H 叫回來），Esc 退出';
@@ -31,6 +34,7 @@ export function installFullscreen(): boolean {
   let hiddenBefore = false;
   document.addEventListener('fullscreenchange', () => {
     const body = document.body.classList;
+    body.toggle(FS, Boolean(document.fullscreenElement));
     if (document.fullscreenElement) {
       hiddenBefore = body.contains(HIDE);
       body.add(HIDE);
