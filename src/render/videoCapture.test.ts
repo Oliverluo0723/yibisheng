@@ -115,3 +115,15 @@ test('錄影自己出錯：不算在錄了，stop 仍拿得到前面的部分', 
   expect(cap.recording).toBe(false);
   expect((await cap.stop())?.size).toBe(3);
 });
+
+test('一叫 stop 就不算在錄了（不用等收尾完）', async () => {
+  const f = fake(['a']);
+  const cap = new VideoCapture(f.make);
+  cap.start(f.stream, MP4, 12e6);
+  const done = cap.stop();
+  expect(cap.recording).toBe(false);
+  expect(cap.elapsedMs).toBe(0);
+  expect(cap.start(f.stream, MP4, 12e6)).toBe(false);
+  await done;
+  expect(cap.start(f.stream, MP4, 12e6)).toBe(true);
+});

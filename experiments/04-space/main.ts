@@ -23,7 +23,15 @@ import {
   loadBackdrop,
 } from '../../src/render/backdrop';
 import { orbitOffset } from '../../src/render/orbit';
+import {
+  canCapture,
+  capturePixelRatio,
+  mergeStreams,
+  pickFormat,
+  VideoCapture,
+} from '../../src/render/videoCapture';
 import { type BotanicaEngine, createBotanicaEngine, Loader } from '../../src/sound/botanica';
+import { type CaptureTap, openCaptureTap } from '../../src/sound/captureTap';
 import type { SoundEngine, WitherEvent } from '../../src/sound/engine';
 import { createRitualEngine, type RitualEngine } from '../../src/sound/ritual';
 import { Heat } from '../../src/sound/theory/heat';
@@ -151,7 +159,8 @@ const palette = () => PALETTES[ui.palette] ?? (PALETTES[0] as (typeof PALETTES)[
 // ---------- three.js 場景 ----------
 // 不開 preserveDrawingBuffer（開了有些平台每一格要多抄一次畫面）；存圖改在畫完那一格當下抓，見 save
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+const normalRatio = () => Math.min(2, window.devicePixelRatio);
+renderer.setPixelRatio(normalRatio());
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -379,13 +388,23 @@ function facingPlane() {
   return { normal, plane, worldPerPx };
 }
 
-/** 下筆（滑鼠左鍵或左手捏）：x、y 是螢幕像素 */
-function beginDraw(x: number, y: number, byHand = false): boolean {
+/**
+ * 第一次互動（下筆、按錄影）時把聲音起起來：瀏覽器規定要等使用者手勢。
+ * 回傳的 promise 在原本的引擎起來後 resolve（錄影要拿它的輸出）；重複呼叫沒關係
+ */
+let basicStarted: Promise<void> | null = null;
+function startAudio(): Promise<void> {
   if (!audioStarted) {
     audioStarted = true;
-    void basic.start();
+    basicStarted = basic.start();
     void syncEngine().then(() => probe.start());
   }
+  return basicStarted ?? Promise.resolve();
+}
+
+/** 下筆（滑鼠左鍵或左手捏）：x、y 是螢幕像素 */
+function beginDraw(x: number, y: number, byHand = false): boolean {
+  void startAudio();
   finishDrawing();
   mouseX = x;
   mouseY = y;
@@ -781,6 +800,121 @@ function captureFrame() {
     URL.revokeObjectURL(a.href);
   });
 }
+// ---------- 錄影 ----------
+// 畫布的串流＋聲音（Tone 的總輸出和原本的引擎混成一條），交給 MediaRecorder。設計見
+// docs/superpowers/specs/2026-11-28-exp04-record-mp4-design.md
+const capture = new VideoCapture();
+let tap: CaptureTap | null = null;
+let recExt: 'mp4' | 'webm' = 'mp4';
+/** 開始或停止做到一半：這段時間的 V 不理 */
+let recBusy = false;
+/** 錄影中畫布用的 pixel ratio；沒在錄是 null */
+let recordRatio: number | null = null;
+/** 上次按鈕上顯示的秒數（變了才更新） */
+let recShownSec = -1;
+
+/** 畫布、效果的緩衝用這個 pixel ratio、鋪滿視窗 */
+function applyCanvasSize(ratio: number) {
+  renderer.setPixelRatio(ratio);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  effects.setPixelRatio(ratio);
+  effects.setSize(window.innerWidth, window.innerHeight);
+}
+
+function toggleRecord() {
+  if (recBusy) return;
+  if (capture.recording) void stopRecord();
+  else void startRecord();
+}
+
+/** 收掉錄影用的東西、畫布放回平常的大小（同步做完，resize 才接得下去） */
+function endRecordState() {
+  recordRatio = null;
+  applyCanvasSize(normalRatio());
+  tap?.dispose();
+  tap = null;
+  document.body.classList.remove('recording');
+  recShownSec = -1;
+  panel.setRecording(null);
+}
+
+async function startRecord() {
+  recBusy = true;
+  try {
+    const format = pickFormat((m) => MediaRecorder.isTypeSupported(m));
+    if (!format) {
+      status('這個瀏覽器不能錄影');
+      return;
+    }
+    recExt = format.ext;
+    await startAudio();
+    const extra = basic.outputStream();
+    tap = await openCaptureTap(extra ? [extra] : []);
+    recordRatio = capturePixelRatio(
+      window.innerWidth,
+      window.innerHeight,
+      normalRatio(),
+      state.record.maxLong,
+    );
+    applyCanvasSize(recordRatio);
+    const stream = mergeStreams(renderer.domElement, tap.stream);
+    if (!capture.start(stream, format, state.record.mbps * 1e6)) {
+      for (const t of stream.getTracks()) t.stop();
+      endRecordState();
+      return;
+    }
+    document.body.classList.add('recording');
+    panel.setRecording(0);
+    status(format.ext === 'webm' ? '這個瀏覽器不支援 mp4，錄成 webm' : '錄影中（V 停止）');
+  } catch (err) {
+    console.error(err);
+    endRecordState();
+    status('錄影開不起來（看 console）');
+  } finally {
+    recBusy = false;
+  }
+}
+
+async function stopRecord(note?: string) {
+  recBusy = true;
+  try {
+    const done = capture.stop();
+    endRecordState();
+    const blob = await done;
+    if (!blob) {
+      status(note || '沒錄到東西');
+      return;
+    }
+    const name = `04-空間-${Date.now()}.${recExt}`;
+    const a = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = name;
+    a.click();
+    // 檔案大：等下載真的開始再放掉
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    status(note || `已存檔：${name}`);
+  } catch (err) {
+    console.error(err);
+    status('錄影存檔失敗（看 console）');
+  } finally {
+    recBusy = false;
+  }
+}
+
+/** 每一格：按鈕上的秒數；錄影自己出錯停掉了就收尾、存下前面的部分 */
+function stepRecord() {
+  if (capture.recording) {
+    const sec = Math.floor(capture.elapsedMs / 1000);
+    if (sec !== recShownSec) {
+      recShownSec = sec;
+      panel.setRecording(capture.elapsedMs);
+    }
+  } else if (recordRatio !== null && !recBusy) {
+    void stopRecord('錄影中斷了，已存下前面的部分');
+  }
+}
+
 function resetView() {
   camera.position.copy(HOME);
   controls.target.set(0, 0, 0);
@@ -864,6 +998,7 @@ const panel = createUI(state, penParams, {
   selectBackground: (c) => void selectBackground(c),
   backgroundThumbs,
   openFile: (f) => void useFile(f),
+  record: canCapture() ? toggleRecord : null,
 });
 
 // ---------- 表演模式 ----------
@@ -947,6 +1082,7 @@ window.addEventListener('keydown', (ev) => {
     syncSound();
   } else if (k === 'z') undo();
   else if (k === 's') save();
+  else if (k === 'v') toggleRecord();
   else if (k === 'c') clear();
   else if (k === 'k') witherAll();
   else if (k === 'h') document.body.classList.toggle('hide-hud');
@@ -957,11 +1093,13 @@ window.addEventListener('keydown', (ev) => {
 });
 
 window.addEventListener('resize', () => {
+  // 影片的大小在開始錄時就定了：大小一變，這一段先收尾存檔（stopRecord 同步把畫布放回平常的比例）
+  if (capture.recording)
+    void stopRecord('視窗大小變了，錄影先存檔（要在表演模式錄：先按 F 再按 V）');
   fitBackground();
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  effects.setSize(window.innerWidth, window.innerHeight);
+  applyCanvasSize(recordRatio ?? normalRatio());
 });
 
 // ---------- 主迴圈 ----------
@@ -1080,6 +1218,7 @@ renderer.setAnimationLoop((now: number) => {
     saveRequested = false;
     captureFrame();
   }
+  stepRecord();
 });
 
 applyLook();

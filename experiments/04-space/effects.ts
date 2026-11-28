@@ -342,4 +342,12 @@ export class Effects {
   setSize(width: number, height: number): void {
     this.composer.setSize(width, height);
   }
+
+  /**
+   * renderer 的 pixel ratio 改了（錄影時壓畫布）要跟著叫：composer 建構時自己記了一份，
+   * 不告訴它的話中間的緩衝會和畫布不一樣大，而第一關是直接從畫布抄進緩衝的
+   */
+  setPixelRatio(ratio: number): void {
+    this.composer.setPixelRatio(ratio);
+  }
 }

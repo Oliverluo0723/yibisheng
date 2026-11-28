@@ -8,6 +8,7 @@ import {
   type HandSettings,
   handSettingsUI,
 } from '../../src/input/handControls';
+import { formatElapsed } from '../../src/render/videoCapture';
 import { applyMood, type BotanicaParams, type Mood } from '../../src/sound/botanica/params';
 import type { RitualParams, Toggle } from '../../src/sound/ritual/params';
 import type { Layer, PatternId } from '../../src/sound/ritual/patterns';
@@ -75,6 +76,8 @@ export type State = {
     shadow: number;
     grid: boolean;
   };
+  /** 錄影：畫布長邊上限（0 = 原樣）、影像位元率 Mbps */
+  record: { maxLong: number; mbps: number };
   sound: {
     enabled: boolean;
     volume: number;
@@ -133,6 +136,8 @@ export type Actions = {
   /** 手勢追蹤開著沒 */
   hand(): boolean;
   toggleHand(): void;
+  /** 開始／停止錄影；null＝這個瀏覽器不能錄，不放按鈕 */
+  record: (() => void) | null;
 };
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
@@ -185,6 +190,32 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
         slider(panel, '影子', s.view, 'shadow', 0, 0.6, 0.01, changed, parent);
         toggle(panel, '畫的時候顯示網格與座標（X）', s.view, 'grid', changed, parent);
         button(panel, '鏡頭回正', () => actions.resetView(), parent);
+        if (actions.record) {
+          section(panel, '錄影（V）：錄的途中改，下一次錄才生效', parent);
+          section(panel, '長邊上限', parent);
+          segmented(
+            panel,
+            [
+              { label: '1920', value: 1920 },
+              { label: '原樣', value: 0 },
+            ],
+            () => s.record.maxLong,
+            (v) => {
+              s.record.maxLong = v;
+            },
+            parent,
+          );
+          section(panel, '位元率 Mbps', parent);
+          segmented(
+            panel,
+            [8, 12, 20].map((v) => ({ label: String(v), value: v })),
+            () => s.record.mbps,
+            (v) => {
+              s.record.mbps = v;
+            },
+            parent,
+          );
+        }
       } else if (tab === '景') {
         thumbs(
           panel,
@@ -640,6 +671,13 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     '用手畫：捏起拇指和食指＝下筆；張開手掌左右上下揮＝轉向；比 1–4 換植物、比六＝丁香（要開攝影機）';
   handBtn.onclick = () => actions.toggleHand();
   top.append(handBtn);
+  const record = actions.record;
+  const recordBtn = record ? el('button', 'ui-dock-btn ui-action', '錄影') : null;
+  if (recordBtn && record) {
+    recordBtn.title =
+      'V　畫面和聲音錄成 mp4（再按一次停）。介面、游標、網格的座標小字不會進影片；錄的途中改視窗大小會先存檔';
+    recordBtn.onclick = () => record();
+  }
   for (const [label, key, fn] of [
     ['復原', 'Z', actions.undo],
     ['存圖', 'S', actions.save],
@@ -650,6 +688,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     b.title = key;
     b.onclick = () => fn();
     top.append(b);
+    if (label === '存圖' && recordBtn) top.append(recordBtn);
   }
   if (installFullscreen()) {
     const b = el('button', 'ui-dock-btn ui-action', FULLSCREEN_LABEL);
@@ -804,6 +843,12 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       if (tab === '景') render();
     },
     toggleSettings,
+    /** 錄影按鈕：null＝沒在錄；否則顯示「停止」加經過時間 */
+    setRecording(elapsedMs: number | null) {
+      if (!recordBtn) return;
+      recordBtn.textContent = elapsedMs === null ? '錄影' : `停止 ${formatElapsed(elapsedMs)}`;
+      recordBtn.classList.toggle('on', elapsedMs !== null);
+    },
     /** 每一格：更新「效」分頁上的聲音量表（不在那一頁時沒事做） */
     levels(l: SoundLevels) {
       for (const m of meter) m.fill.style.width = `${(l[m.key] * 100).toFixed(0)}%`;

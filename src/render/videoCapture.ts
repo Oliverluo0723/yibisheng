@@ -78,15 +78,17 @@ export class VideoCapture {
   private startedAt = 0;
   /** 錄影自己出錯停掉了（還沒被 stop 收尾） */
   private failed = false;
+  /** 叫了 stop、正在等最後一塊資料：已經不算在錄，但還不能開下一個 */
+  private stopping = false;
 
   constructor(
     private readonly make: RecorderFactory = defaultFactory,
     private readonly now: () => number = () => performance.now(),
   ) {}
 
-  /** 正在錄（錄影自己出錯停掉之後是 false） */
+  /** 正在錄（錄影自己出錯停掉之後、或一叫 stop 之後是 false） */
   get recording(): boolean {
-    return this.rec !== null && !this.failed;
+    return this.rec !== null && !this.failed && !this.stopping;
   }
 
   /** 從 start 到現在；沒在錄是 0 */
@@ -122,7 +124,8 @@ export class VideoCapture {
   /** 收尾：把這個 stream 的 track 都停掉；回整個檔。沒有資料（總長 0）回 null */
   async stop(): Promise<Blob | null> {
     const rec = this.rec;
-    if (!rec) return null;
+    if (!rec || this.stopping) return null;
+    this.stopping = true;
     if (!this.failed) {
       await new Promise<void>((resolve) => {
         rec.onstop = () => resolve();
@@ -140,6 +143,7 @@ export class VideoCapture {
     this.stream = null;
     this.chunks = [];
     this.failed = false;
+    this.stopping = false;
     const blob = new Blob(chunks, { type: mime });
     return blob.size > 0 ? blob : null;
   }
