@@ -70,7 +70,7 @@ export type PerfData = {
 /** 存檔時鏡頭的取樣間隔：每秒 30 筆（留 0.5 ms 的餘地給時間的抖動） */
 const CAMERA_MIN_GAP = 1000 / 30 - 0.5;
 /** 這些事件屬於某一筆；停下時被立刻做完的筆，它們在 T 之後的事件要移到 T */
-const STROKE_TAIL = new Set(['seg', 'speed', 'lift', 'finish']);
+const STROKE_TAIL = new Set(['seg', 'speed', 'lift', 'finish', 'remove']);
 
 const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 const r5 = (n: number) => Math.round(n * 1e5) / 1e5;

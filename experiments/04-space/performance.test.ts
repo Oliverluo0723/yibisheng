@@ -190,6 +190,23 @@ describe('PerformanceRecorder', () => {
     ]);
   });
 
+  test('停在一筆中間：那一筆之後的 remove 也移到 T', () => {
+    const h = make();
+    h.rec.reset(snap('a'));
+    h.at(1000);
+    h.rec.push(down(1));
+    h.at(5000);
+    h.rec.push(finish(1));
+    h.at(6000);
+    h.rec.push({ type: 'remove', no: 1 });
+    h.at(7000);
+    h.rec.beginReplay();
+    h.rec.holdAt(4000, [1], snap('a'));
+    h.rec.push(down(2));
+    const ev = h.rec.toFile({ w: 1, h: 1 }, 0).events;
+    expect(ev.filter((e) => e.type === 'remove').map((e) => e.t)).toEqual([4000]);
+  });
+
   test('held 時設定變了也算第一個動作', () => {
     const h = tenSeconds();
     h.rec.holdAt(4000, [], snap('a'));
