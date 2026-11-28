@@ -113,7 +113,21 @@ export function groupsOf(s: State, palette: number): SettingsSnapshot {
   });
 }
 
-/** 把給的那幾類寫回 state（深拷貝）；回傳寫進去的紙色（background 有給時），沒給回 null */
+const isPlain = (x: unknown): x is Record<string, unknown> =>
+  typeof x === 'object' && x !== null && !Array.isArray(x);
+
+/** 原地寫入：現有的物件保持同一個（別處握著參照），多的鍵刪掉；陣列與純值直接換成（已深拷貝的）新值 */
+function writeInto(host: Record<string, unknown>, key: string, value: unknown): void {
+  const cur = host[key];
+  if (isPlain(cur) && isPlain(value)) {
+    for (const k of Object.keys(cur)) if (!(k in value)) delete cur[k];
+    for (const k of Object.keys(value)) writeInto(cur, k, value[k]);
+  } else {
+    host[key] = value;
+  }
+}
+
+/** 把給的那幾類寫回 state（深拷貝，原地寫入、不換掉現有的物件）；回傳寫進去的紙色（background 有給時），沒給回 null */
 export function applyGroups(s: State, groups: Partial<SettingsSnapshot>): number | null {
   const target = s as unknown as Record<string, unknown>;
   let palette: number | null = null;
@@ -123,9 +137,9 @@ export function applyGroups(s: State, groups: Partial<SettingsSnapshot>): number
     const copy = structuredClone(value) as Record<string, unknown>;
     if (g === 'background') {
       palette = copy.palette as number;
-      target.bg = copy.bg;
+      writeInto(target, 'bg', copy.bg);
     } else {
-      for (const k of Object.keys(copy)) target[k] = copy[k];
+      for (const k of Object.keys(copy)) writeInto(target, k, copy[k]);
     }
   }
   return palette;

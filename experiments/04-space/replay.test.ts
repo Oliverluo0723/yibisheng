@@ -144,3 +144,44 @@ test('每次重播從頭：start 清掉接管', () => {
   expect(t.taken.size).toBe(0);
   expect(t.check(groupsOf(s, 0))).toEqual([]);
 });
+
+test('applyGroups 原地寫入、物件還是同一個', () => {
+  const s = defaultState();
+  const refs = { fx: s.fx, sound: s.sound, ritual: s.sound.ritual, clap: s.clap, bg: s.bg };
+  const g = groupsOf(s, 1);
+  (g.effects as { fx: { [k: string]: unknown } }).fx.zzz = 9;
+  (g.sound as { sound: { volume: number } }).sound.volume = 0.123;
+  (g.shape as { clap: { [k: string]: unknown } }).clap.zzz = 4;
+  (g.background as { bg: { solid: string } }).bg.solid = '#abcdef';
+  delete (g.sound as { sound: { ritual: { [k: string]: unknown } } }).sound.ritual.extras;
+  applyGroups(s, g);
+  expect(s.fx).toBe(refs.fx);
+  expect(s.sound).toBe(refs.sound);
+  expect(s.sound.ritual).toBe(refs.ritual);
+  expect(s.clap).toBe(refs.clap);
+  expect(s.bg).toBe(refs.bg);
+  expect((s.fx as unknown as { zzz: number }).zzz).toBe(9);
+  expect(s.sound.volume).toBe(0.123);
+  expect((s.clap as unknown as { zzz: number }).zzz).toBe(4);
+  expect(s.bg.solid).toBe('#abcdef');
+  expect('extras' in s.sound.ritual).toBe(false);
+  // 深拷貝：之後改 snapshot 不影響 state
+  (g.sound as { sound: { volume: number } }).sound.volume = 0.9;
+  expect(s.sound.volume).toBe(0.123);
+});
+
+test('cameraAt 三筆以上，在第二、三筆之間內插', () => {
+  const s: [number, number, number, number, number, number, number][] = [
+    [0, 0, 0, 0, 0, 0, 0],
+    [100, 10, 0, 0, 0, 0, 0],
+    [200, 30, 0, 0, 0, 0, 0],
+  ];
+  expect(cameraAt(s, 150)?.p.x).toBe(20);
+});
+
+test('Timeline 沒排好的輸入：照 t 排，同 t 保持原順序', () => {
+  const tl = new Timeline([seg(100, 1), lift(0), seg(100, 2), seg(100, 3)]);
+  const out = tl.due(100);
+  expect(out.map((e) => e.type)).toEqual(['lift', 'seg', 'seg', 'seg']);
+  expect(out.slice(1).map((e) => ('no' in e ? e.no : -1))).toEqual([1, 2, 3]);
+});
