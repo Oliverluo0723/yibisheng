@@ -116,31 +116,52 @@ export function groupsOf(s: State, palette: number): SettingsSnapshot {
 const isPlain = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
 
-/** 原地寫入：現有的物件保持同一個（別處握著參照），多的鍵刪掉；陣列與純值直接換成（已深拷貝的）新值 */
+/** 每一類可以寫回 state 的頂層鍵（跟 groupsOf 一致；background 的 palette 另外回傳） */
+const GROUP_KEYS: Record<SettingsGroup, readonly string[]> = {
+  shape: ['growth', 'grow', 'species', 'arc', 'wither', 'fall', 'leaf', 'stem', 'clap'],
+  background: ['bg'],
+  effects: ['fx', 'listen'],
+  scene: ['view', 'space'],
+  sound: ['sound'],
+};
+
+/** 檔案是別人給的：這幾個鍵名一律不碰（不然會寫到 Object.prototype 上） */
+const BLOCKED = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** 值的種類：純物件、陣列、null，其餘照 typeof */
+const kindOf = (x: unknown): string =>
+  x === null ? 'null' : Array.isArray(x) ? 'array' : typeof x;
+
+/**
+ * 原地寫入：現有的物件保持同一個（別處握著參照）；陣列與純值直接換成（已深拷貝的）新值。
+ * 只寫 host 自己已經有的鍵、而且種類要一樣（物件／陣列／純值的型別）；不合的整個略過、原值留著。
+ * 記錄裡沒有的鍵刪掉（略過的鍵不算沒有，不刪）。
+ */
 function writeInto(host: Record<string, unknown>, key: string, value: unknown): void {
+  if (BLOCKED.has(key) || !Object.hasOwn(host, key)) return;
   const cur = host[key];
+  if (kindOf(cur) !== kindOf(value)) return;
   if (isPlain(cur) && isPlain(value)) {
-    for (const k of Object.keys(cur)) if (!(k in value)) delete cur[k];
+    for (const k of Object.keys(cur)) if (!Object.hasOwn(value, k)) delete cur[k];
     for (const k of Object.keys(value)) writeInto(cur, k, value[k]);
   } else {
     host[key] = value;
   }
 }
 
-/** 把給的那幾類寫回 state（深拷貝，原地寫入、不換掉現有的物件）；回傳寫進去的紙色（background 有給時），沒給回 null */
+/**
+ * 把給的那幾類寫回 state（深拷貝，原地寫入、不換掉現有的物件）；回傳寫進去的紙色（background 有給、
+ * 而且 palette 是整數時），否則回 null。不是純物件的類、不認得的鍵、種類不合的值都不寫（壞檔、別人的檔）。
+ */
 export function applyGroups(s: State, groups: Partial<SettingsSnapshot>): number | null {
   const target = s as unknown as Record<string, unknown>;
   let palette: number | null = null;
   for (const g of SETTINGS_GROUPS) {
     const value = groups[g];
-    if (value === undefined) continue;
-    const copy = structuredClone(value) as Record<string, unknown>;
-    if (g === 'background') {
-      palette = copy.palette as number;
-      writeInto(target, 'bg', copy.bg);
-    } else {
-      for (const k of Object.keys(copy)) writeInto(target, k, copy[k]);
-    }
+    if (!isPlain(value)) continue;
+    const copy = structuredClone(value);
+    if (g === 'background' && Number.isInteger(copy.palette)) palette = copy.palette as number;
+    for (const k of GROUP_KEYS[g]) if (Object.hasOwn(copy, k)) writeInto(target, k, copy[k]);
   }
   return palette;
 }

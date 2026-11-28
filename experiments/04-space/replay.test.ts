@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { defaultState } from './defaults';
+import type { FxParams } from './effects';
 import type { PerfEvent } from './performance';
 import { applyGroups, cameraAt, groupsOf, Takeover, Timeline } from './replay';
 
@@ -90,14 +91,14 @@ test('groupsOf 分五類、深拷貝', () => {
 test('applyGroups 寫回、回傳紙色', () => {
   const s = defaultState();
   const g = groupsOf(s, 3);
-  (g.effects as { fx: { [k: string]: unknown } }).fx.zzz = 7;
+  (g.effects as { fx: FxParams }).fx.rgb.amount = 7;
   expect(applyGroups(s, { effects: g.effects })).toBeNull();
-  expect((s.fx as unknown as { zzz: number }).zzz).toBe(7);
+  expect(s.fx.rgb.amount).toBe(7);
   expect(applyGroups(s, { background: g.background })).toBe(3);
   expect(applyGroups(s, { sound: g.sound })).toBeNull();
   // 深拷貝：改 snapshot 不影響 state
-  (g.effects as { fx: { [k: string]: unknown } }).fx.zzz = 8;
-  expect((s.fx as unknown as { zzz: number }).zzz).toBe(7);
+  (g.effects as { fx: FxParams }).fx.rgb.amount = 8;
+  expect(s.fx.rgb.amount).toBe(7);
 });
 
 test('接管：看的人改了背景，之後記錄的背景不套，其他照套', () => {
@@ -149,9 +150,9 @@ test('applyGroups 原地寫入、物件還是同一個', () => {
   const s = defaultState();
   const refs = { fx: s.fx, sound: s.sound, ritual: s.sound.ritual, clap: s.clap, bg: s.bg };
   const g = groupsOf(s, 1);
-  (g.effects as { fx: { [k: string]: unknown } }).fx.zzz = 9;
+  (g.effects as { fx: FxParams }).fx.rgb.amount = 9;
   (g.sound as { sound: { volume: number } }).sound.volume = 0.123;
-  (g.shape as { clap: { [k: string]: unknown } }).clap.zzz = 4;
+  (g.shape as { clap: { speed: number } }).clap.speed = 4;
   (g.background as { bg: { solid: string } }).bg.solid = '#abcdef';
   delete (g.sound as { sound: { ritual: { [k: string]: unknown } } }).sound.ritual.extras;
   applyGroups(s, g);
@@ -160,9 +161,9 @@ test('applyGroups 原地寫入、物件還是同一個', () => {
   expect(s.sound.ritual).toBe(refs.ritual);
   expect(s.clap).toBe(refs.clap);
   expect(s.bg).toBe(refs.bg);
-  expect((s.fx as unknown as { zzz: number }).zzz).toBe(9);
+  expect(s.fx.rgb.amount).toBe(9);
   expect(s.sound.volume).toBe(0.123);
-  expect((s.clap as unknown as { zzz: number }).zzz).toBe(4);
+  expect(s.clap.speed).toBe(4);
   expect(s.bg.solid).toBe('#abcdef');
   expect('extras' in s.sound.ritual).toBe(false);
   // 深拷貝：之後改 snapshot 不影響 state
@@ -184,4 +185,55 @@ test('Timeline 沒排好的輸入：照 t 排，同 t 保持原順序', () => {
   const out = tl.due(100);
   expect(out.map((e) => e.type)).toEqual(['lift', 'seg', 'seg', 'seg']);
   expect(out.slice(1).map((e) => ('no' in e ? e.no : -1))).toEqual([1, 2, 3]);
+});
+
+test('壞檔不能污染原型', () => {
+  const s = defaultState();
+  const bad = [
+    '{"effects":{"fx":{"__proto__":{"polluted":1}}}}',
+    '{"effects":{"__proto__":{"polluted":1}}}',
+    '{"__proto__":{"polluted":1}}',
+    '{"scene":{"view":{"constructor":{"prototype":{"polluted":1}}}}}',
+    '{"sound":{"sound":{"prototype":{"polluted":1}}}}',
+  ];
+  for (const json of bad) applyGroups(s, JSON.parse(json));
+  expect(({} as { polluted?: number }).polluted).toBeUndefined();
+  expect((Object.prototype as { polluted?: number }).polluted).toBeUndefined();
+  expect(Object.hasOwn(s.fx, '__proto__')).toBe(false);
+  expect(typeof s.view.constructor).toBe('function');
+});
+
+test('型別不對的值不寫', () => {
+  const s = defaultState();
+  const bg = s.bg;
+  const before = structuredClone(s.bg);
+  expect(applyGroups(s, JSON.parse('{"background":{}}'))).toBeNull();
+  expect(s.bg).toBe(bg);
+  expect(s.bg).toEqual(before);
+  applyGroups(s, JSON.parse('{"background":{"bg":5,"palette":2}}'));
+  expect(s.bg).toBe(bg);
+  expect(s.bg).toEqual(before);
+  // 純值的型別不同也不寫，旁邊的鍵照寫
+  applyGroups(s, JSON.parse('{"effects":{"listen":{"gain":"loud"}}}'));
+  expect(typeof s.listen.gain).toBe('number');
+  const vol = s.sound.volume;
+  applyGroups(s, JSON.parse('{"sound":{"sound":{"volume":{"x":1}}}}'));
+  expect(s.sound.volume).toBe(vol);
+  // 不是物件的類整個不理
+  const fx = structuredClone(s.fx);
+  applyGroups(s, { effects: 5 as unknown as object });
+  applyGroups(s, { effects: [1, 2] as unknown as object });
+  applyGroups(s, { effects: null as unknown as object });
+  expect(s.fx).toEqual(fx);
+});
+
+test('不認得的鍵不寫', () => {
+  const s = defaultState();
+  applyGroups(s, JSON.parse('{"effects":{"fx":{"zzz":1},"bogus":{"a":1}}}'));
+  expect('zzz' in s.fx).toBe(false);
+  expect('bogus' in s).toBe(false);
+  // 別類的鍵不能借道寫進來（shape 裡塞 bg 不算背景）
+  const choice = s.bg.choice;
+  applyGroups(s, JSON.parse('{"shape":{"bg":{"choice":"x"}}}'));
+  expect(s.bg.choice).toBe(choice);
 });
