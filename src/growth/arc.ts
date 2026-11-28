@@ -24,7 +24,7 @@ export const defaultArcParams: ArcParams = {
   enabled: true,
   threshold: 0.6,
   cold: 0.5,
-  burst: 1.8,
+  burst: 1.4,
   halfLifeMs: 20000,
 };
 

@@ -37,7 +37,7 @@ export const defaultGrowth3DParams: Growth3DParams = {
   spread: 0.8,
   noise: 0.5,
   maxDepth: 3,
-  life: 9000,
+  life: 6000,
   tipsPerStroke: 4,
   maxTips: 60,
   tropism: 0.35,
