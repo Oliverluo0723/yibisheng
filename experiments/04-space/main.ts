@@ -55,6 +55,7 @@ import {
   type StrokeStart,
 } from './performance';
 import { type LeafTex, makeLeafTextures, PlantView } from './plantView';
+import { RecordComposite } from './recordComposite';
 import { recordStatus, recordToggle, sameView, takesRecordKey, type ViewSize } from './recordUi';
 import { applyGroups, cameraAt, groupsOf, Takeover, Timeline } from './replay';
 import { heatLabel, soundKind, witherLeadMs } from './soundMode';
@@ -968,6 +969,7 @@ function captureFrame() {
 // 畫布的串流＋聲音（Tone 的總輸出和原本的引擎混成一條），交給 MediaRecorder。設計見
 // docs/superpowers/specs/2026-11-28-exp04-record-mp4-design.md
 const capture = new VideoCapture();
+const composite = new RecordComposite();
 let tap: CaptureTap | null = null;
 let recExt: 'mp4' | 'webm' = 'mp4';
 /** 開始或停止做到一半：這段時間的 V 不理 */
@@ -1033,7 +1035,10 @@ async function startRecord() {
     );
     applyCanvasSize(recordRatio);
     recView = viewNow();
-    const stream = mergeStreams(renderer.domElement, tap.stream);
+    // 錄的是合成畫布：作品畫面＋右下角的手勢小畫面（不然影片裡看不到人）
+    composite.setSize(renderer.domElement.width, renderer.domElement.height);
+    composite.draw(renderer.domElement);
+    const stream = mergeStreams(composite.canvas, tap.stream);
     if (!capture.start(stream, format, state.record.mbps * 1e6)) {
       for (const t of stream.getTracks()) t.stop();
       endRecordState();
@@ -1759,6 +1764,8 @@ renderer.setAnimationLoop((now: number) => {
     dark: body.contains('dark'),
   });
   effects.render(state.fx, probe.levels);
+  // 錄影中：作品剛畫完，趁這一格把它和手勢小畫面合成到錄影畫布
+  if (capture.recording) composite.draw(renderer.domElement);
   if (saveRequested) {
     saveRequested = false;
     captureFrame();
