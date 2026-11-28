@@ -5,6 +5,12 @@ import { type HandSettings, handSettingsUI } from '../../src/input/handControls'
 import type { BackdropParams } from '../../src/render/backdrop';
 import type { DepthParams } from '../../src/render/parallax';
 import {
+  FULLSCREEN_LABEL,
+  FULLSCREEN_TITLE,
+  installFullscreen,
+  toggleFullscreen,
+} from '../../src/ui/fullscreen';
+import {
   button,
   Dock,
   Panel,
@@ -186,6 +192,7 @@ export function createPanel(
     '攝影機手勢：左手捏＝下筆、鬆開＝收筆；右手捏住拖＝看景深；右手比 1–4、六＝選層（影像只在瀏覽器裡處理）',
     () => actions.toggleHand(),
   );
+  if (installFullscreen()) dock.action(FULLSCREEN_LABEL, FULLSCREEN_TITLE, toggleFullscreen);
   window.addEventListener('resize', () => {
     for (const panel of panels) panel.clamp();
   });

@@ -6,6 +6,12 @@ import { type HandSettings, handSettingsUI } from '../../src/input/handControls'
 import { applyMood, type BotanicaParams, type Mood } from '../../src/sound/botanica/params';
 import { KEY_NAMES, type KeyName } from '../../src/sound/theory/keys';
 import {
+  FULLSCREEN_LABEL,
+  FULLSCREEN_TITLE,
+  installFullscreen,
+  toggleFullscreen,
+} from '../../src/ui/fullscreen';
+import {
   button,
   fold,
   Panel,
@@ -498,6 +504,12 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     const b = el('button', 'ui-dock-btn ui-action', label);
     b.title = key;
     b.onclick = () => fn();
+    top.append(b);
+  }
+  if (installFullscreen()) {
+    const b = el('button', 'ui-dock-btn ui-action', FULLSCREEN_LABEL);
+    b.title = FULLSCREEN_TITLE;
+    b.onclick = toggleFullscreen;
     top.append(b);
   }
   document.body.append(top);
