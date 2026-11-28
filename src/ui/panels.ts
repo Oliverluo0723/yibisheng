@@ -26,6 +26,20 @@ function save(id: string, s: Saved): void {
   }
 }
 
+/** 跟 panels.css 的窄螢幕斷點一致 */
+const NARROW = '(max-width: 999px)';
+
+/** 窄螢幕：卡片的上緣不要蓋到上方的模式切換與工具列（桌機不限） */
+function topLimit(): number {
+  if (!window.matchMedia(NARROW).matches) return 0;
+  let bottom = 0;
+  for (const e of document.querySelectorAll('.ui-modenav, .ui-top, .ui-dock')) {
+    const r = e.getBoundingClientRect();
+    if (r.height > 0) bottom = Math.max(bottom, r.bottom);
+  }
+  return bottom > 0 ? Math.ceil(bottom) + 8 : 0;
+}
+
 const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
   cls?: string,
@@ -95,7 +109,11 @@ export class Panel {
     document.body.append(this.root);
     this.enableDrag(head);
     this.apply();
-    if (this.state.open) this.clamp();
+    if (this.state.open) {
+      this.clamp();
+      // 上方的工具列可能在這之後才建好，下一格再夾一次
+      requestAnimationFrame(() => this.clamp());
+    }
   }
 
   get open(): boolean {
@@ -106,6 +124,8 @@ export class Panel {
     this.state.open = open;
     this.persist();
     this.apply();
+    // 藏著的時候量不到寬度，打開時才夾回畫面內
+    if (open) this.clamp();
     this.onVisibility?.();
   }
 
@@ -117,9 +137,11 @@ export class Panel {
 
   /** 畫面縮放後，確保卡片還在視窗內 */
   clamp(): void {
+    if (!this.state.open) return;
     const r = this.root.getBoundingClientRect();
+    const minY = topLimit();
     this.state.x = Math.min(Math.max(0, this.state.x), Math.max(0, window.innerWidth - r.width));
-    this.state.y = Math.min(Math.max(0, this.state.y), Math.max(0, window.innerHeight - 40));
+    this.state.y = Math.min(Math.max(minY, this.state.y), Math.max(minY, window.innerHeight - 40));
     this.apply();
   }
 
@@ -144,6 +166,8 @@ export class Panel {
     this.root.classList.toggle('collapsed', this.state.collapsed);
     this.root.style.left = `${this.state.x}px`;
     this.root.style.top = `${this.state.y}px`;
+    // 窄螢幕的 CSS 用它算內容最多多高（見 panels.css）
+    this.root.style.setProperty('--ui-panel-y', `${this.state.y}px`);
   }
 
   private persist(): void {
@@ -183,8 +207,9 @@ export class Dock {
 
   constructor(pos: { left: number; top: number }) {
     this.root = el('div', 'ui-dock');
-    this.root.style.left = `${pos.left}px`;
-    this.root.style.top = `${pos.top}px`;
+    // 透過變數給位置（見 panels.css .ui-dock），窄螢幕的 CSS 才蓋得過去
+    this.root.style.setProperty('--ui-dock-left', `${pos.left}px`);
+    this.root.style.setProperty('--ui-dock-top', `${pos.top}px`);
     document.body.append(this.root);
   }
 

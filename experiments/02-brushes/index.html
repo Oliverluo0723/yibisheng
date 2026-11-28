@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>02 筆</title>
     <style>
       :root {
@@ -79,6 +79,58 @@
       #keys a { color: inherit; }
       #toggles { margin-top: 4px; letter-spacing: 0.3em; }
       #status { right: 16px; bottom: 14px; font-size: 12px; color: var(--hud-soft); pointer-events: none; }
+
+      /* ---------- 觸控與窄螢幕（桌機 ≥ 900 px 不受影響；共用元件的部分在 src/ui/panels.css） ---------- */
+      @media (pointer: coarse) {
+        html, body { overscroll-behavior: none; }
+        /* 色票看起來 30 px，四周再多 5 px 也算點到（剛好接上 10 px 的間距） */
+        #swatches { gap: 10px; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); }
+        .sw { position: relative; width: 30px; height: 30px; }
+        .sw::before { content: ''; position: absolute; inset: -5px; }
+        #label { left: calc(28px + env(safe-area-inset-left, 0px)); bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+        #status { right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+      }
+      @media (max-width: 999px) {
+        :root { --sw-row: 34px; }
+        /* 色票列貼底、左右留邊；放不下就橫向捲（不顯示捲軸），放得下時置中 */
+        #swatches {
+          left: calc(8px + env(safe-area-inset-left, 0px));
+          right: calc(8px + env(safe-area-inset-right, 0px));
+          bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+          transform: none;
+          box-sizing: border-box;
+          height: var(--sw-row);
+          padding: 0 4px;
+          overflow-x: auto;
+          overscroll-behavior-x: contain;
+          scrollbar-width: none;
+        }
+        #swatches::-webkit-scrollbar { display: none; }
+        #swatches > * { flex: none; }
+        #swatches > :first-child { margin-left: auto; }
+        #swatches > :last-child { margin-right: auto; }
+        #palette-name { white-space: nowrap; }
+        /* 直書大字與狀態移到色票列上面 */
+        #label,
+        #status { bottom: calc(env(safe-area-inset-bottom, 0px) + 8px + var(--sw-row) + 12px); }
+        #label { left: calc(14px + env(safe-area-inset-left, 0px)); gap: 8px; }
+        #brush-name { font-size: 28px; letter-spacing: 0.2em; }
+        #color-name { font-size: 13px; letter-spacing: 0.25em; }
+        #status { right: calc(12px + env(safe-area-inset-right, 0px)); max-width: calc(100vw - 96px); text-align: right; }
+        /* 快捷鍵說明：放到圓鈕列下面（窄時圓鈕列最多折成兩排） */
+        #keys {
+          top: calc(var(--ui-row2, 50px) + 2 * var(--ui-btn, 34px) + 17px);
+          left: calc(12px + env(safe-area-inset-left, 0px));
+          right: calc(12px + env(safe-area-inset-right, 0px));
+          font-size: 11px;
+          line-height: 1.5;
+        }
+      }
+      @media (max-width: 999px) and (pointer: coarse) {
+        :root { --sw-row: 42px; }
+        /* 手機、平板直向沒有鍵盤，快捷鍵說明只會佔版面 */
+        #keys { display: none; }
+      }
     </style>
   </head>
   <body>

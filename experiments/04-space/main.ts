@@ -119,6 +119,8 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 0, 0);
 // 左鍵留給畫畫；旋轉改用鍵盤 E / Q（見 stepOrbit）；中鍵 / 滾輪縮放
 controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: null };
+// 觸控：單指留給畫畫；雙指＝轉（兩指一起移）與縮放（捏）
+controls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
 controls.enableDamping = true;
 controls.enablePan = false;
 controls.minDistance = 1;
@@ -287,8 +289,11 @@ function pickColor(): NipponColor {
 
 let mouseX = 0;
 let mouseY = 0;
+/** 正在畫的那根手指（或滑鼠）；別的指標動了不算 */
+let drawPointer: number | null = null;
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (drawing?.byHand && !drawing.lifted) return; // 手在畫，滑鼠別搶
+  if (drawPointer !== null && e.pointerId !== drawPointer) return;
   mouseX = e.clientX;
   mouseY = e.clientY;
 });
@@ -354,11 +359,30 @@ function liftDraw(x: number, y: number) {
 }
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
+  // 第二根以後的手指：收掉正在畫的這一筆，不開新的（雙指交給 OrbitControls 轉與縮放）
+  if (e.pointerType === 'touch' && !e.isPrimary) {
+    if (drawPointer !== null) {
+      drawPointer = null;
+      liftDraw(mouseX, mouseY);
+    }
+    return;
+  }
   if (e.button !== 0) return;
-  if (beginDraw(e.clientX, e.clientY)) renderer.domElement.setPointerCapture(e.pointerId);
+  if (beginDraw(e.clientX, e.clientY)) {
+    drawPointer = e.pointerId;
+    renderer.domElement.setPointerCapture(e.pointerId);
+  }
 });
 renderer.domElement.addEventListener('pointerup', (e) => {
+  if (e.pointerId !== drawPointer) return;
+  drawPointer = null;
   if (e.button === 0) liftDraw(e.clientX, e.clientY);
+});
+// 系統打斷觸控（來電、手勢、捲動接手）＝收筆，停在最後的位置
+renderer.domElement.addEventListener('pointercancel', (e) => {
+  if (e.pointerId !== drawPointer) return;
+  drawPointer = null;
+  liftDraw(mouseX, mouseY);
 });
 
 // ---------- 手勢：左手捏＝畫，右手捏住拖＝轉（流程在 src/input/handControls.ts，三頁共用） ----------

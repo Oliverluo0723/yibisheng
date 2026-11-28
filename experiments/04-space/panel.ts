@@ -382,7 +382,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
 
   function renderBar() {
     bar.replaceChildren();
-    const species = el('div', 'ui-bar-group');
+    const species = el('div', 'ui-bar-group ui-bar-kinds');
     SPECIES.forEach((sp, i) => {
       const b = el('button', `ui-chip${s.species.kind === i ? ' on' : ''}`, sp.name);
       b.title = `${i + 1}　${sp.note}`;
@@ -394,7 +394,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       };
       species.append(b);
     });
-    const colors = el('div', 'ui-bar-group');
+    const colors = el('div', 'ui-bar-group ui-bar-colors');
     const pal = actions.palette();
     const name = el('span', 'ui-sub', pal.name);
     name.title = 'P 換紙';

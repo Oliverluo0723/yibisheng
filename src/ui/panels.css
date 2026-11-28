@@ -88,6 +88,12 @@ body.dark {
   max-height: 68vh;
   overflow-y: auto;
 }
+/* 手機瀏覽器的網址列會伸縮，dvh 才是真的可視高度；不支援的瀏覽器用上面的 vh */
+@supports (height: 1dvh) {
+  .ui-body {
+    max-height: 68dvh;
+  }
+}
 .ui-panel.collapsed .ui-body {
   display: none;
 }
@@ -320,6 +326,9 @@ body.dark {
 .ui-dock {
   position: fixed;
   z-index: 21;
+  /* 位置由 new Dock({ left, top }) 給（panels.ts 設這兩個變數），窄螢幕的媒體查詢可以直接蓋 */
+  left: var(--ui-dock-left);
+  top: var(--ui-dock-top);
   display: flex;
   gap: 7px;
   align-items: center;
@@ -570,4 +579,273 @@ body.hide-hud .ui-pop {
 body.hide-hud .ui-modenav {
   opacity: 0;
   pointer-events: none;
+}
+
+/* ================= 觸控與窄螢幕 =================
+ * 桌機（寬 ≥ 900 px、滑鼠）完全照上面；以下都只在媒體查詢裡改。
+ * - pointer: coarse：手指要點的東西放大到約 40 px；上下讓開瀏海與底部橫條。
+ * - max-width: 999px（手機、平板直向）：上方分兩列（模式切換｜工具列），底部橫列拆兩列
+ *   （植物｜色票＋景）。999 是因為底部橫列排成一排要約 840 px，04 上方兩排並排要約 730 px；再留一點讓底列不壓到左下的直書大字（底列置中、寬 840，視窗 < 980 會碰到）。
+ * 頁面自己的 HUD（直書大字、狀態、熱度條）用 --ui-row2、--ui-btn、--ui-bar-h 對齊。
+ */
+@media (pointer: coarse) {
+  :root {
+    --ui-btn: 40px;
+  }
+  .ui-dock-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .ui-dock-btn.ui-action {
+    padding: 0 13px;
+    border-radius: 20px;
+  }
+  /* 拖卡片時別讓瀏覽器當成捲動或縮放 */
+  .ui-head {
+    touch-action: none;
+    padding: 4px 4px 4px 14px;
+  }
+  .ui-head-btns button {
+    width: 40px;
+    height: 40px;
+    font-size: 17px;
+  }
+  .ui-tab {
+    min-height: 40px;
+    padding: 0 11px;
+  }
+  .ui-seg button,
+  .ui-button {
+    padding: 11px 0;
+  }
+  .ui-toggle {
+    min-height: 36px;
+  }
+  .ui-fold > summary {
+    padding: 10px 0;
+  }
+  .ui-slider input {
+    height: 32px;
+  }
+  .ui-slider input::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+    margin-top: -9px;
+  }
+  .ui-slider input::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+  }
+  .ui-chip {
+    min-height: 40px;
+    padding: 0 10px;
+  }
+  /* 色票看起來 30 px，四周再多 5 px 也算點到（剛好接上 10 px 的間距，不會點錯鄰居） */
+  .ui-bar .ui-swatch {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    flex: none;
+  }
+  .ui-bar .ui-swatch::before {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+  .ui-bar-colors {
+    gap: 10px;
+  }
+  .ui-bgbtn {
+    width: 40px;
+    height: 40px;
+  }
+  .ui-bar {
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+  .ui-modenav {
+    top: calc(12px + env(safe-area-inset-top, 0px));
+  }
+  .ui-modenav a {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: 40px;
+    padding: 0 14px;
+  }
+  .ui-top {
+    top: calc(16px + env(safe-area-inset-top, 0px));
+    left: calc(16px + env(safe-area-inset-left, 0px));
+  }
+  /* 模式切換變高（48 px）了，圓鈕列往下讓 */
+  .ui-dock {
+    top: calc(68px + env(safe-area-inset-top, 0px));
+  }
+  /* 點兩下不要放大頁面 */
+  .ui-panel,
+  .ui-pop,
+  .ui-bar,
+  .ui-top,
+  .ui-dock,
+  .ui-modenav {
+    touch-action: manipulation;
+  }
+}
+
+/* 底部橫列拆成兩列：手機與平板直向；手指操作時色票變大，平板橫向（< 1300）也放不下一排 */
+@media (max-width: 999px), (pointer: coarse) and (max-width: 1299px) {
+  :root {
+    --ui-bar-h: 86px;
+  }
+  .ui-bar {
+    left: 0;
+    right: 0;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    transform: none;
+    box-sizing: border-box;
+    width: min(
+      520px,
+      calc(100% - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))
+    );
+    max-width: none;
+    margin-inline: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "kinds kinds"
+      "colors bg";
+    gap: 6px 10px;
+    padding: 8px 10px;
+    border-radius: 16px;
+  }
+  .ui-bar-sep {
+    display: none;
+  }
+  /* 放不下就橫向捲（不顯示捲軸）；只捲這一列，不帶動整頁 */
+  .ui-bar-kinds,
+  .ui-bar-colors {
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .ui-bar-kinds::-webkit-scrollbar,
+  .ui-bar-colors::-webkit-scrollbar {
+    display: none;
+  }
+  /* 放得下時置中、放不下時從頭排（justify-content: center 放不下會把開頭切掉） */
+  .ui-bar-kinds > :first-child,
+  .ui-bar-colors > :first-child {
+    margin-left: auto;
+  }
+  .ui-bar-kinds > :last-child,
+  .ui-bar-colors > :last-child {
+    margin-right: auto;
+  }
+  .ui-bar-kinds {
+    grid-area: kinds;
+  }
+  .ui-bar-colors {
+    grid-area: colors;
+    box-sizing: border-box;
+    height: 30px;
+    padding: 6px 4px;
+  }
+  .ui-chip {
+    flex: none;
+    box-sizing: border-box;
+    height: 32px;
+    padding: 0 8px;
+  }
+  .ui-bar .ui-swatch,
+  .ui-bar .ui-sub {
+    flex: none;
+  }
+  .ui-bgbtn {
+    grid-area: bg;
+    align-self: center;
+  }
+}
+@media (pointer: coarse) and (max-width: 1299px) {
+  :root {
+    --ui-bar-h: 104px;
+  }
+  .ui-bar-colors {
+    height: 40px;
+    padding: 5px 4px;
+  }
+}
+
+/* 手機與平板直向：上方分兩列，卡片與跳出的小窗不超出畫面 */
+@media (max-width: 999px) {
+  :root {
+    --ui-vh: 1vh;
+    /* 卡片標題列約多高（算內容區最多多高用） */
+    --ui-head-h: 64px;
+    --ui-nav-h: 34px;
+    /* 第二列（工具列）的上緣：模式切換下面 */
+    --ui-row2: calc(env(safe-area-inset-top, 0px) + 16px + var(--ui-nav-h));
+  }
+  .ui-modenav {
+    top: calc(8px + env(safe-area-inset-top, 0px));
+  }
+  .ui-modenav a {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: 26px;
+    padding: 0 12px;
+  }
+  .ui-top,
+  .ui-dock {
+    flex-wrap: wrap;
+    max-width: calc(
+      100vw -
+      16px -
+      env(safe-area-inset-left, 0px) -
+      env(safe-area-inset-right, 0px)
+    );
+  }
+  .ui-top {
+    top: var(--ui-row2);
+    left: calc(8px + env(safe-area-inset-left, 0px));
+  }
+  .ui-dock {
+    top: var(--ui-row2);
+    left: calc(8px + env(safe-area-inset-left, 0px));
+  }
+  .ui-panel {
+    max-width: calc(100vw - 16px);
+  }
+  /* 卡片內容最多長到畫面底；--ui-panel-y 是卡片目前的 top（panels.ts 設的） */
+  .ui-body {
+    max-height: min(
+      calc(68 * var(--ui-vh)),
+      calc(
+        100 *
+        var(--ui-vh) -
+        var(--ui-panel-y, 0px) -
+        var(--ui-head-h) -
+        env(safe-area-inset-bottom, 0px)
+      )
+    );
+  }
+  .ui-pop {
+    box-sizing: border-box;
+    max-width: calc(100vw - 16px);
+    max-height: calc(60 * var(--ui-vh));
+    overflow-y: auto;
+  }
+}
+@supports (height: 1dvh) {
+  @media (max-width: 999px) {
+    :root {
+      --ui-vh: 1dvh;
+    }
+  }
+}
+@media (max-width: 999px) and (pointer: coarse) {
+  :root {
+    --ui-nav-h: 48px;
+    --ui-head-h: 72px;
+  }
 }

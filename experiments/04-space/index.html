@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>04 空間</title>
     <style>
       :root {
@@ -110,6 +110,36 @@
       #heat.burst .fill { background: var(--hud); }
       #heat.burst .num { color: var(--hud); font-weight: 600; }
       /* 手勢的游標與鏡像小畫面：樣式在 src/input/handControls.ts */
+
+      /* ---------- 觸控與窄螢幕（桌機 ≥ 900 px 不受影響；共用元件的部分在 src/ui/panels.css） ---------- */
+      @media (pointer: coarse) {
+        html, body { overscroll-behavior: none; }
+        /* 模式切換變高（48 px），熱度條往下讓 */
+        #heat { top: calc(68px + env(safe-area-inset-top, 0px)); }
+        #label { left: calc(28px + env(safe-area-inset-left, 0px)); bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+        #status { right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+      }
+      /* 底部橫列拆成兩列時（條件同 panels.css），直書大字與狀態移到它上面 */
+      @media (max-width: 999px), (pointer: coarse) and (max-width: 1299px) {
+        #label,
+        #status { bottom: calc(env(safe-area-inset-bottom, 0px) + 8px + var(--ui-bar-h, 86px) + 12px); }
+        #status { right: calc(12px + env(safe-area-inset-right, 0px)); max-width: calc(100vw - 96px); text-align: right; }
+      }
+      @media (max-width: 999px) {
+        #label { left: calc(14px + env(safe-area-inset-left, 0px)); gap: 8px; }
+        #brush-name { font-size: 28px; letter-spacing: 0.2em; }
+        #color-name { font-size: 13px; letter-spacing: 0.25em; }
+        /* 熱度條：工具列下面一列，整列置中、不折行 */
+        #heat {
+          top: calc(var(--ui-row2, 50px) + var(--ui-btn, 34px) + 10px);
+          left: 0;
+          right: 0;
+          transform: none;
+          justify-content: center;
+          white-space: nowrap;
+        }
+        #heat .track { width: 120px; }
+      }
     </style>
   </head>
   <body>
