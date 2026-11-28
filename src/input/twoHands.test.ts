@@ -182,3 +182,15 @@ test('數字：寬限期裡是 null；重置後全都沒看到', () => {
   expect(h.right.seen).toBe(false);
   expect(h.left.seen).toBe(false);
 });
+
+test('公開手掌中心與手掌大小（認拍手用）；不見之後大小是 null', () => {
+  const h = new TwoHands();
+  h.update([R(), L()], 0, ctx);
+  expect(h.left.palmX).toBeCloseTo(0.25);
+  expect(h.right.palmX).toBeCloseTo(0.75);
+  expect(h.left.palmSize).toBeCloseTo(0.2);
+  h.update([R()], GRACE_MS + 50, ctx);
+  expect(h.left.seen).toBe(false);
+  expect(h.left.palmSize).toBe(null);
+  expect(h.right.palmSize).toBeCloseTo(0.2);
+});

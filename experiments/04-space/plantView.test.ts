@@ -1,13 +1,8 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { defaultGrowth3DParams, Plant3D } from '../../src/growth/branching3d';
-import {
-  defaultLeafStyle,
-  defaultStemStyle,
-  type LeafTex,
-  PlantView,
-  type WitherViewEvent,
-} from './plantView';
+import { defaultLeafStyle, defaultStemStyle } from './defaults';
+import { type LeafTex, PlantView, type WitherViewEvent } from './plantView';
 
 /** 假貼圖：node 裡沒有 canvas，用空的 Texture */
 const fakeLeafTex = (): LeafTex[] => [
@@ -19,8 +14,8 @@ const grow = (opts: { leaves?: boolean; salt?: number } = {}) => {
   const v = new PlantView(
     new THREE.Color('#446644'),
     opts.leaves ? fakeLeafTex() : [],
-    { ...defaultLeafStyle },
-    { ...defaultStemStyle },
+    defaultLeafStyle(),
+    defaultStemStyle(),
   );
   if (opts.salt !== undefined) v.salt = opts.salt;
   v.addStem({ x: 0, y: -1, z: 0 }, { x: 0, y: 0, z: 0 }, 0.01);
@@ -123,4 +118,35 @@ test('葉子落地那一刻回報 leaf 事件，位置在地面附近', () => {
   const leaf = events.filter((e) => e.kind === 'leaf');
   expect(leaf.length).toBeGreaterThan(0);
   for (const e of leaf) expect(Math.abs(e.at.y - v.groundY)).toBeLessThan(0.02);
+});
+
+test('停止生長：正在長的芽尖收掉，之後枯到底照樣斷、落地', () => {
+  const v = new PlantView(new THREE.Color('#446644'), [], defaultLeafStyle(), defaultStemStyle());
+  v.addStem({ x: 0, y: -1, z: 0 }, { x: 0, y: 0, z: 0 }, 0.01);
+  v.plant = new Plant3D(
+    [
+      { x: 0, y: -1, z: 0 },
+      { x: 0, y: 0, z: 0 },
+    ],
+    { ...defaultGrowth3DParams, life: 3000 },
+    7,
+    { x: 0, y: 0, z: 1 },
+  );
+  let t = 0;
+  for (; t < 1500; t += 16) {
+    v.plant.step(16);
+    v.sync(t);
+  }
+  expect(v.plant.alive).toBe(true);
+  expect(v.tipCountForTest).toBeGreaterThan(0);
+  v.stopGrowing();
+  v.sync(t);
+  expect(v.tipCountForTest).toBe(0);
+  v.wither = 1;
+  for (let k = 0; k < 400; k++) {
+    t += 16;
+    v.sync(t);
+  }
+  expect(v.tipCountForTest).toBe(0);
+  expect(v.chainsForTest.every((c) => c.phase !== 'on')).toBe(true);
 });

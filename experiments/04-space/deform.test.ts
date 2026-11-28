@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
-import { defaultDeform, deformable, deformUniformsForTest as U, updateDeform } from './deform';
+import { defaultDeform } from './defaults';
+import { deformable, deformUniformsForTest as U, updateDeform } from './deform';
 
 test('關著的時候位移量是 0（畫面和沒有這個效果一樣）', () => {
   updateDeform({ ...defaultDeform(), enabled: false, drift: 0.3, swell: 0.1 }, 1, 0.016);

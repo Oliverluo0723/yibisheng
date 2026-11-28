@@ -22,15 +22,6 @@ export type DeformParams = {
   follow: Follow;
 };
 
-export const defaultDeform = (): DeformParams => ({
-  enabled: false,
-  drift: 0.12,
-  swell: 0.012,
-  scale: 1.6,
-  speed: 0.4,
-  follow: { src: 'off', amt: 0.8 },
-});
-
 /**
  * 3D noise（值雜訊，格點上的亂數用五次曲線接起來），-1..1。
  * 畫面置換（effects.ts）也用同一份。

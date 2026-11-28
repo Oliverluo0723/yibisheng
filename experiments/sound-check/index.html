@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>離線驗收：ritual 聲音引擎</title>
+    <style>
+      body {
+        margin: 0 auto;
+        padding: 32px 24px 80px;
+        max-width: 820px;
+        background: #14121a;
+        color: #e9e4f5;
+        font-family: 'Noto Serif TC', 'Songti TC', Georgia, serif;
+      }
+      h1 { font-weight: normal; font-size: 1.4rem; margin: 0 0 4px; }
+      h2 { font-weight: normal; font-size: 1.05rem; margin: 28px 0 8px; }
+      .note { color: #a59fc7; font-size: 0.85rem; line-height: 1.7; margin: 0 0 16px; }
+      #status { font-size: 0.95rem; margin: 16px 0; }
+      table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 0.9rem; }
+      th, td { text-align: left; padding: 4px 10px 4px 0; border-bottom: 1px solid #2a2635; }
+      th { color: #a59fc7; font-weight: normal; }
+      .pass { color: #8fd18f; }
+      .fail { color: #f08a8a; }
+      .err { color: #f08a8a; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 0.8rem; }
+      #log {
+        margin-top: 32px;
+        color: #8d87ad;
+        font-family: ui-monospace, monospace;
+        font-size: 0.75rem;
+        white-space: pre-wrap;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>離線驗收：ritual 聲音引擎</h1>
+    <p class="note">
+      用 OfflineAudioContext 把真正的音訊圖算 16 小節（不出聲、不用點），丟掉前 4 小節後量頻段比例、RMS、波峰因數。
+      結果也在 <code>window.__check</code>。範圍見 spec §9。
+    </p>
+    <div id="status">計算中…</div>
+    <div id="cases"></div>
+    <div id="log"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

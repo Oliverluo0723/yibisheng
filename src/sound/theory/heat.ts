@@ -27,6 +27,12 @@ export class Heat {
     return 1 - Math.exp(-this.energyAt(nowMs));
   }
 
+  /** 歸零（04 拍手枯園：音樂收掉，下一筆從冷的開始） */
+  reset(nowMs: number): void {
+    this.energy = 0;
+    this.at = nowMs;
+  }
+
   private energyAt(nowMs: number): number {
     const dt = Math.max(0, nowMs - this.at);
     return this.energy * 0.5 ** (dt / this.halfLifeMs);

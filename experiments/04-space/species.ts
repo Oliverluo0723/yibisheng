@@ -16,6 +16,7 @@ import {
   type StockStalk,
 } from '../../src/growth/species3d';
 import { DEFORM_DEPTH, deformable } from './deform';
+import { Wilt } from './wilt';
 
 /**
  * 草、曼珠沙華、紫羅蘭在場景裡的樣子。全部用 InstancedMesh（同一種零件一次畫完），
@@ -23,9 +24,14 @@ import { DEFORM_DEPTH, deformable } from './deform';
  */
 export interface Grower {
   readonly group: THREE.Group;
-  /** 這一株還在長或還在動（草會一直隨風晃） */
+  /** 這一株還在長或還在動（草會一直隨風晃）；停止生長之後是 false */
   readonly alive: boolean;
+  /** 枯（一拍枯園才用）：外面寫 wilt.value，step() 會跟著褪色、垂萎，見 wilt.ts */
+  readonly wilt: Wilt;
+  /** 每幀呼叫；長完、停了又沒在枯的時候什麼都不做 */
   step(nowMs: number): Growth3DEvent[];
+  /** 停止生長：之後停在這一刻的樣子、不再發事件（之後才枯） */
+  stopGrowing(nowMs: number): void;
   dispose(): void;
 }
 
@@ -35,6 +41,17 @@ const vec = (p: V3) => new THREE.Vector3(p.x, p.y, p.z);
 const basis = (x: V3, y: V3, z: V3) => new THREE.Matrix4().makeBasis(vec(x), vec(y), vec(z));
 
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+
+/** 枯到底時倒下多少（弧度）：草葉幾乎躺平，花莖垂到半倒 */
+const GRASS_DROOP = 1.35;
+const STALK_DROOP = 1.1;
+
+/** 一根往下倒時，零件的矩陣先套上它（lean）；ZERO 照原樣寫，不動共用的常數 */
+const LEANED = new THREE.Matrix4();
+function put(mesh: THREE.InstancedMesh, i: number, m: THREE.Matrix4, lean: THREE.Matrix4 | null) {
+  if (!lean || m === ZERO) mesh.setMatrixAt(i, m);
+  else mesh.setMatrixAt(i, LEANED.multiplyMatrices(lean, m));
+}
 
 // ---------- 共用幾何 ----------
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0);
@@ -180,10 +197,13 @@ export const GRASS_GREENS = ['#5DAC81', '#7BA23F', '#838A2D', '#42602D', '#90B44
 
 export class GrassView implements Grower {
   readonly group = new THREE.Group();
+  readonly wilt = new Wilt();
   private readonly mesh: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();
+  private readonly lean = new THREE.Matrix4();
   private readonly start: number;
   private spawned = 0;
+  private frozenAt: number | null = null;
 
   constructor(
     private readonly blades: GrassBlade[],
@@ -201,16 +221,25 @@ export class GrassView implements Grower {
       this.mesh.setMatrixAt(i, ZERO);
     });
     this.group.add(this.mesh);
+    this.wilt.track(this.mesh);
   }
 
   get alive(): boolean {
-    return true;
+    return this.frozenAt === null;
+  }
+
+  stopGrowing(nowMs: number): void {
+    this.frozenAt ??= nowMs;
   }
 
   step(nowMs: number): Growth3DEvent[] {
-    const t = nowMs - this.start;
+    // 枯到底就不再晃（晃的幅度跟著倒下收掉了），不用再畫
+    if (this.wilt.finished) return [];
+    const frozen = this.frozenAt !== null;
+    const t = (this.frozenAt ?? nowMs) - this.start;
     const events: Growth3DEvent[] = [];
     const time = nowMs / 1000;
+    const still = 1 - this.wilt.droop;
     const q = new THREE.Quaternion();
     const qYaw = new THREE.Quaternion();
     const qSway = new THREE.Quaternion();
@@ -223,19 +252,25 @@ export class GrassView implements Grower {
       }
       if (i >= this.spawned && k > 0) {
         this.spawned = i + 1;
-        if (i % 25 === 0) events.push({ kind: 'leaf', at: b.base, depth: 2, age: t });
+        if (i % 25 === 0 && !frozen) events.push({ kind: 'leaf', at: b.base, depth: 2, age: t });
       }
       qYaw.setFromAxisAngle(Y, b.yaw);
       q.setFromUnitVectors(Y, vec(b.axis));
       const sway =
-        Math.sin(time * 1.4 + b.phase) * 0.08 + Math.sin(time * 0.6 + b.phase * 2) * 0.05;
+        (Math.sin(time * 1.4 + b.phase) * 0.08 + Math.sin(time * 0.6 + b.phase * 2) * 0.05) * still;
       qSway.setFromAxisAngle(axisX, sway);
       q.multiply(qYaw).multiply(qSway);
       this.m.compose(vec(b.base), q, new THREE.Vector3(b.width, b.height * k, b.height * k));
-      this.mesh.setMatrixAt(i, this.m);
+      put(
+        this.mesh,
+        i,
+        this.m,
+        this.wilt.lean(b.base, b.axis, i + b.phase, GRASS_DROOP, this.lean),
+      );
     });
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.wilt.drawn();
     return events;
   }
 
@@ -250,14 +285,17 @@ export const LILY_RED = '#C8102E';
 
 export class LilyView implements Grower {
   readonly group = new THREE.Group();
+  readonly wilt = new Wilt();
   private readonly stems: THREE.InstancedMesh;
   private readonly petals: THREE.InstancedMesh;
   private readonly stamens: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();
+  private readonly lean = new THREE.Matrix4();
   private readonly start: number;
   private readonly opened = new Set<string>();
   private done = false;
   private readonly endAt: number;
+  private frozenAt: number | null = null;
 
   constructor(
     private readonly stalks: LilyStalk[],
@@ -283,15 +321,22 @@ export class LilyView implements Grower {
     this.stamens.count = nFlorets * 6;
     this.endAt = Math.max(...stalks.flatMap((s) => s.florets.map((f) => f.delay))) + 2000;
     this.group.add(this.stems, this.petals, this.stamens);
+    this.wilt.track(this.stems, this.petals, this.stamens);
   }
 
   get alive(): boolean {
-    return !this.done;
+    return !this.done && this.frozenAt === null;
+  }
+
+  stopGrowing(nowMs: number): void {
+    this.frozenAt ??= nowMs;
   }
 
   step(nowMs: number): Growth3DEvent[] {
-    if (this.done) return [];
-    const t = nowMs - this.start;
+    // 長完（或停了）之後只有枯度變了才重畫
+    if ((this.done || this.frozenAt !== null) && !this.wilt.dirty) return [];
+    const frozen = this.frozenAt !== null;
+    const t = (this.frozenAt ?? nowMs) - this.start;
     const events: Growth3DEvent[] = [];
     let si = this.stalks.length;
     let pi = 0;
@@ -299,19 +344,21 @@ export class LilyView implements Grower {
       const g = ease((t - s.delay) / s.growMs);
       const base = vec(s.base);
       const top = base.clone().add(vec(s.axis).multiplyScalar(s.height * g));
-      this.stems.setMatrixAt(i, g > 0 ? cylinderMatrix(base, top, 0.006, this.m) : ZERO);
+      // 這一根（莖連同頂上的花）一起倒
+      const lean = this.wilt.lean(s.base, s.axis, i + s.delay * 0.001, STALK_DROOP, this.lean);
+      put(this.stems, i, g > 0 ? cylinderMatrix(base, top, 0.006, this.m) : ZERO, lean);
       for (const [fi, f] of s.florets.entries()) {
         const open = ease((t - f.delay) / 1400);
         const bud = g >= 1 ? ease((t - (s.delay + s.growMs)) / 500) : 0;
         const key = `${i}-${fi}`;
         if (open > 0.05 && !this.opened.has(key)) {
           this.opened.add(key);
-          events.push({ kind: 'branch', at: s.base, depth: 1, age: t });
+          if (!frozen) events.push({ kind: 'branch', at: s.base, depth: 1, age: t });
         }
         // 小花梗
         const L = 0.09 * f.size;
         const center = top.clone().add(vec(f.dir).multiplyScalar(0.05 * bud));
-        this.stems.setMatrixAt(si++, bud > 0 ? cylinderMatrix(top, center, 0.003, this.m) : ZERO);
+        put(this.stems, si++, bud > 0 ? cylinderMatrix(top, center, 0.003, this.m) : ZERO, lean);
         const fr = frameFor(f.dir, s.axis);
         const forward = fr.y;
         for (let k = 0; k < 6; k++) {
@@ -330,7 +377,7 @@ export class LilyView implements Grower {
             .copy(basis(xv, yv, zv))
             .scale(new THREE.Vector3(size, size, size))
             .setPosition(center);
-          this.petals.setMatrixAt(pi, bud > 0 ? this.m : ZERO);
+          put(this.petals, pi, bud > 0 ? this.m : ZERO, lean);
           // 花絲：花開了才伸出來，往前再往上翹
           const sRadial = rotate(fr.z, forward, ((k + 0.5) / 6) * Math.PI * 2);
           // 花絲往前伸、往天空翹，六根稍微散開成扇形
@@ -340,7 +387,7 @@ export class LilyView implements Grower {
             .copy(basis(sf.x, sf.y, sf.z))
             .scale(new THREE.Vector3(ss, ss, ss))
             .setPosition(center);
-          this.stamens.setMatrixAt(pi, open > 0.02 ? this.m : ZERO);
+          put(this.stamens, pi, open > 0.02 ? this.m : ZERO, lean);
           pi++;
         }
       }
@@ -348,6 +395,7 @@ export class LilyView implements Grower {
     for (const mesh of [this.stems, this.petals, this.stamens])
       mesh.instanceMatrix.needsUpdate = true;
     if (t > this.endAt) this.done = true;
+    this.wilt.drawn();
     return events;
   }
 
@@ -364,15 +412,18 @@ export const STOCK_PURPLES = ['#77428D', '#66327C', '#8B81C3', '#B481BB', '#6F33
 
 export class StockView implements Grower {
   readonly group = new THREE.Group();
+  readonly wilt = new Wilt();
   private readonly stems: THREE.InstancedMesh;
   private readonly leaves: THREE.InstancedMesh;
   private readonly petals: THREE.InstancedMesh;
   private readonly buds: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();
+  private readonly lean = new THREE.Matrix4();
   private readonly start: number;
   private readonly opened = new Set<string>();
   private done = false;
   private readonly endAt: number;
+  private frozenAt: number | null = null;
 
   constructor(
     private readonly stalks: StockStalk[],
@@ -410,15 +461,22 @@ export class StockView implements Grower {
     this.buds.count = nFlowers;
     this.endAt = Math.max(...stalks.flatMap((s) => s.flowers.map((f) => f.delay))) + 2000;
     this.group.add(this.stems, this.leaves, this.petals, this.buds);
+    this.wilt.track(this.stems, this.leaves, this.petals, this.buds);
   }
 
   get alive(): boolean {
-    return !this.done;
+    return !this.done && this.frozenAt === null;
+  }
+
+  stopGrowing(nowMs: number): void {
+    this.frozenAt ??= nowMs;
   }
 
   step(nowMs: number): Growth3DEvent[] {
-    if (this.done) return [];
-    const t = nowMs - this.start;
+    // 長完（或停了）之後只有枯度變了才重畫
+    if ((this.done || this.frozenAt !== null) && !this.wilt.dirty) return [];
+    const frozen = this.frozenAt !== null;
+    const t = (this.frozenAt ?? nowMs) - this.start;
     const events: Growth3DEvent[] = [];
     let li = 0;
     let pi = 0;
@@ -428,7 +486,9 @@ export class StockView implements Grower {
       const base = vec(s.base);
       const axis = vec(s.axis);
       const at = (u: number) => base.clone().add(axis.clone().multiplyScalar(s.height * u));
-      this.stems.setMatrixAt(i, g > 0 ? cylinderMatrix(base, at(g), 0.0055, this.m) : ZERO);
+      // 這一根（莖連同上面的葉和花）一起倒
+      const lean = this.wilt.lean(s.base, s.axis, i + s.hue * 13, STALK_DROOP, this.lean);
+      put(this.stems, i, g > 0 ? cylinderMatrix(base, at(g), 0.0055, this.m) : ZERO, lean);
       for (const l of s.leaves) {
         // 莖長過葉子的高度，葉子才展開
         const k = ease((g - l.t) / 0.25);
@@ -442,7 +502,7 @@ export class StockView implements Grower {
           .copy(basis(fr.x, fr.y, fr.z))
           .scale(new THREE.Vector3(size, size, size))
           .setPosition(at(l.t));
-        this.leaves.setMatrixAt(li++, this.m);
+        put(this.leaves, li++, this.m, lean);
       }
       for (const [fi, f] of s.flowers.entries()) {
         const appear = ease((g - f.t) / 0.15);
@@ -450,15 +510,17 @@ export class StockView implements Grower {
         const key = `${i}-${fi}`;
         if (open > 0.05 && !this.opened.has(key)) {
           this.opened.add(key);
-          events.push({ kind: 'leaf', at: s.base, depth: 2, age: t });
+          if (!frozen) events.push({ kind: 'leaf', at: s.base, depth: 2, age: t });
         }
         const center = at(f.t).add(vec(f.dir).multiplyScalar(0.018));
         const size = 0.042 * f.size;
         // 花苞：還沒開時看得到，開了就縮小藏在花心
         const bs = size * 0.32 * appear * (1 - open * 0.7);
-        this.buds.setMatrixAt(
+        put(
+          this.buds,
           bi++,
           appear > 0 ? this.m.makeScale(bs, bs * 1.4, bs).setPosition(center) : ZERO,
+          lean,
         );
         const fr = frameFor(f.dir, s.axis);
         const forward = fr.y;
@@ -478,13 +540,14 @@ export class StockView implements Grower {
             .copy(basis(xv, yv, zv))
             .scale(new THREE.Vector3(ps, ps, ps))
             .setPosition(center);
-          this.petals.setMatrixAt(pi++, open > 0.01 ? this.m : ZERO);
+          put(this.petals, pi++, open > 0.01 ? this.m : ZERO, lean);
         }
       }
     });
     for (const mesh of [this.stems, this.leaves, this.petals, this.buds])
       mesh.instanceMatrix.needsUpdate = true;
     if (t > this.endAt) this.done = true;
+    this.wilt.drawn();
     return events;
   }
 
@@ -503,15 +566,18 @@ export const LILAC_PURPLES = ['#B481BB', '#A58FC2', '#C8A2D8', '#8F77B5', '#D4B8
  */
 export class LilacView implements Grower {
   readonly group = new THREE.Group();
+  readonly wilt = new Wilt();
   private readonly stems: THREE.InstancedMesh;
   private readonly leaves: THREE.InstancedMesh;
   private readonly petals: THREE.InstancedMesh;
   private readonly tubes: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();
+  private readonly lean = new THREE.Matrix4();
   private readonly start: number;
   private readonly opened = new Set<string>();
   private done = false;
   private readonly endAt: number;
+  private frozenAt: number | null = null;
 
   constructor(
     private readonly stalks: LilacStalk[],
@@ -552,15 +618,22 @@ export class LilacView implements Grower {
     this.tubes.count = nFlorets;
     this.endAt = Math.max(...stalks.flatMap((s) => s.florets.map((f) => f.delay))) + 2500;
     this.group.add(this.stems, this.leaves, this.petals, this.tubes);
+    this.wilt.track(this.stems, this.leaves, this.petals, this.tubes);
   }
 
   get alive(): boolean {
-    return !this.done;
+    return !this.done && this.frozenAt === null;
+  }
+
+  stopGrowing(nowMs: number): void {
+    this.frozenAt ??= nowMs;
   }
 
   step(nowMs: number): Growth3DEvent[] {
-    if (this.done) return [];
-    const t = nowMs - this.start;
+    // 長完（或停了）之後只有枯度變了才重畫
+    if ((this.done || this.frozenAt !== null) && !this.wilt.dirty) return [];
+    const frozen = this.frozenAt !== null;
+    const t = (this.frozenAt ?? nowMs) - this.start;
     const events: Growth3DEvent[] = [];
     let si = this.stalks.length * 2;
     let li = 0;
@@ -574,11 +647,15 @@ export class LilacView implements Grower {
       // 主枝長到 1 - paniclLen 的高度，花序軸接著往上長
       const stemTop = 1 - s.paniclLen;
       const gs = Math.min(g, stemTop);
-      this.stems.setMatrixAt(i * 2, g > 0 ? cylinderMatrix(base, at(gs), 0.007, this.m) : ZERO);
+      // 這一根（枝連同上面的葉和花序）一起倒
+      const lean = this.wilt.lean(s.base, s.axis, i + s.hue * 13, STALK_DROOP, this.lean);
+      put(this.stems, i * 2, g > 0 ? cylinderMatrix(base, at(gs), 0.007, this.m) : ZERO, lean);
       const gp = Math.max(0, g - stemTop);
-      this.stems.setMatrixAt(
+      put(
+        this.stems,
         i * 2 + 1,
         gp > 0 ? cylinderMatrix(at(stemTop), at(stemTop + gp), 0.004, this.m) : ZERO,
+        lean,
       );
       for (const l of s.leaves) {
         const k = ease((g - l.t) / 0.25);
@@ -592,7 +669,7 @@ export class LilacView implements Grower {
           .copy(basis(fr.x, fr.y, fr.z))
           .scale(new THREE.Vector3(size, size, size))
           .setPosition(at(l.t));
-        this.leaves.setMatrixAt(li++, this.m);
+        put(this.leaves, li++, this.m, lean);
       }
       const coneR = s.height * s.paniclLen * 0.42;
       for (const [fi, f] of s.florets.entries()) {
@@ -602,7 +679,8 @@ export class LilacView implements Grower {
         const key = `${i}-${fi}`;
         if (open > 0.05 && !this.opened.has(key)) {
           this.opened.add(key);
-          events.push({ kind: fi % 4 === 0 ? 'branch' : 'leaf', at: s.base, depth: 2, age: t });
+          if (!frozen)
+            events.push({ kind: fi % 4 === 0 ? 'branch' : 'leaf', at: s.base, depth: 2, age: t });
         }
         if (appear <= 0) {
           this.stems.setMatrixAt(si++, ZERO);
@@ -621,7 +699,7 @@ export class LilacView implements Grower {
               : new THREE.Vector3(),
           );
         // 小花梗：從花序軸到花
-        this.stems.setMatrixAt(si++, cylinderMatrix(axisPt, center, 0.0018, this.m));
+        put(this.stems, si++, cylinderMatrix(axisPt, center, 0.0018, this.m), lean);
         const size = 0.02 * f.size;
         // 花筒／花苞：開之前是圓球狀的苞，開了變成細長的筒
         const bs = size * (0.55 * (1 - open) + 0.3);
@@ -631,7 +709,7 @@ export class LilacView implements Grower {
           .copy(basis(fr.x, fr.y, fr.z))
           .scale(new THREE.Vector3(bs * 0.6, bs * (1 + open * 1.2), bs * 0.6))
           .setPosition(center);
-        this.tubes.setMatrixAt(ti++, this.m);
+        put(this.tubes, ti++, this.m, lean);
         const tip = center.clone().add(vec(forward).multiplyScalar(bs * (1 + open * 1.2)));
         for (let k = 0; k < 4; k++) {
           const radial = rotate(fr.z, forward, (k / 4) * Math.PI * 2 + Math.PI / 4);
@@ -648,13 +726,14 @@ export class LilacView implements Grower {
             .copy(basis(xv, yv, zv))
             .scale(new THREE.Vector3(ps, ps, ps))
             .setPosition(tip);
-          this.petals.setMatrixAt(pi++, open > 0.01 ? this.m : ZERO);
+          put(this.petals, pi++, open > 0.01 ? this.m : ZERO, lean);
         }
       }
     });
     for (const mesh of [this.stems, this.leaves, this.petals, this.tubes])
       mesh.instanceMatrix.needsUpdate = true;
     if (t > this.endAt) this.done = true;
+    this.wilt.drawn();
     return events;
   }
 

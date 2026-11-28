@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>草稿：拍手還是往下壓（試認）</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 28px 24px 60px;
+        background: #14121a;
+        color: #e9e4f5;
+        font-family: 'Noto Serif TC', 'Songti TC', Georgia, serif;
+        max-width: 980px;
+        margin-inline: auto;
+        transition: background 0.5s;
+      }
+      body.clap { background: #6b3a1c; transition: none; }
+      body.press { background: #1c4a6b; transition: none; }
+      h1 { font-weight: normal; font-size: 1.4rem; margin: 0 0 4px; }
+      .tag { color: #e0a070; }
+      .note { color: #a59fc7; font-size: 0.85rem; line-height: 1.8; margin: 0 0 18px; }
+      .note b { color: #e9e4f5; font-weight: normal; }
+      button {
+        font: inherit;
+        font-size: 0.95rem;
+        color: #e9e4f5;
+        background: #2e2a3b;
+        border: 1px solid #443e57;
+        border-radius: 8px;
+        padding: 9px 16px;
+        cursor: pointer;
+      }
+      button.on { background: #b9a8ff; color: #14121a; border-color: #b9a8ff; }
+      .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; margin-top: 18px; }
+      @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
+      #stage { position: relative; background: #0d0c11; border-radius: 10px; overflow: hidden; aspect-ratio: 4 / 3; }
+      #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; transform: scaleX(-1); }
+      #live { font-size: 0.85rem; color: #a59fc7; margin: 10px 0 0; font-variant-numeric: tabular-nums; min-height: 3.2em; line-height: 1.7; }
+      #live b { color: #e9e4f5; font-weight: normal; }
+      .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .tile { background: #1d1a26; border: 1px solid #2e2a3b; border-radius: 10px; padding: 14px 16px; }
+      .tile .lab { font-size: 0.85rem; color: #a59fc7; }
+      .tile .num { font-size: 2.6rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+      .tile .sub { font-size: 0.8rem; color: #a59fc7; line-height: 1.6; font-variant-numeric: tabular-nums; }
+      .tile .sub b { color: #e0a070; font-weight: normal; }
+      .row { display: flex; gap: 10px; align-items: center; margin: 14px 0; flex-wrap: wrap; }
+      h2 { font-weight: normal; font-size: 0.9rem; color: #a59fc7; margin: 20px 0 8px; }
+      .sliders { display: grid; grid-template-columns: 11em 1fr 3.5em; gap: 8px 12px; align-items: center; font-size: 0.85rem; }
+      .sliders output { color: #a59fc7; font-variant-numeric: tabular-nums; }
+      input[type='range'] { width: 100%; accent-color: #b9a8ff; }
+      label.chk { display: block; margin-top: 12px; font-size: 0.85rem; color: #a59fc7; }
+      #log { list-style: none; margin: 0; padding: 0; font-size: 0.8rem; line-height: 1.9; color: #a59fc7; font-variant-numeric: tabular-nums; }
+      #log li.hit { color: #e9e4f5; }
+      #log li.warn { color: #e0a070; }
+    </style>
+  </head>
+  <body>
+    <h1>拍手還是往下壓 <span class="tag">（草稿，試完會刪）</span></h1>
+    <p class="note">
+      要回答的問題：攝影機認「拍手」和「雙手張開往下壓」各有多準。認到一次，整個畫面會閃一下（拍手偏橘、往下壓偏藍），數字加一。<br />
+      <b>① 拍 20 下</b>，照你平常會拍的方式，高一點、低一點、輕一點都試。「拍手」少於 20 就是漏了。<br />
+      <b>② 往下壓 20 次</b>：兩手張開舉高，一起往下放。<br />
+      <b>③ 一分鐘不拍也不壓</b>：捏著畫、捏住拖、把手放下再舉起來、抓抓頭。兩個數字都不該動，動了就是誤觸。<br />
+      每一輪開始前按「歸零」。做完把三輪的數字跟我說就好。
+    </p>
+
+    <div class="row">
+      <button type="button" id="cam">開攝影機</button>
+      <button type="button" id="zero">歸零</button>
+      <span id="status" class="note" style="margin: 0"></span>
+    </div>
+
+    <div class="cols">
+      <div>
+        <div id="stage">
+          <video id="video" muted playsinline></video>
+          <canvas id="overlay" width="640" height="480"></canvas>
+        </div>
+        <p id="live">還沒開攝影機。</p>
+      </div>
+      <div>
+        <div class="tiles">
+          <div class="tile">
+            <div class="lab">拍手</div>
+            <div class="num" id="clapN">0</div>
+            <div class="sub" id="clapSub"></div>
+          </div>
+          <div class="tile">
+            <div class="lab">往下壓</div>
+            <div class="num" id="pressN">0</div>
+            <div class="sub" id="pressSub"></div>
+          </div>
+        </div>
+
+        <h2>拍手的門檻</h2>
+        <div class="sliders">
+          <span>靠攏要多快（手掌 / 秒）</span><input id="speed" type="range" min="2" max="20" step="0.5" /><output></output>
+          <span>至少靠近多少（手掌）</span><input id="travel" type="range" min="0.5" max="3" step="0.1" /><output></output>
+          <span>多近算合起來（手掌）</span><input id="closeGap" type="range" min="0.4" max="1.5" step="0.05" /><output></output>
+        </div>
+        <h2>往下壓的門檻</h2>
+        <div class="sliders">
+          <span>往下多少（手掌）</span><input id="pressTravel" type="range" min="1" max="5" step="0.1" /><output></output>
+          <span>多久之內（ms）</span><input id="withinMs" type="range" min="300" max="1500" step="50" /><output></output>
+        </div>
+        <label class="chk"><input id="needOpen" type="checkbox" checked /> 往下壓時兩隻手都要張開（關掉＝只要沒在捏）</label>
+
+        <h2>最近認到的（新的在上面）</h2>
+        <ul id="log"></ul>
+      </div>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

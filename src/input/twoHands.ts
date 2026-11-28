@@ -16,6 +16,7 @@ import {
   nextPinched,
   type PinchParams,
   palmCenter,
+  palmSize,
   pinchRatio,
 } from './pinch';
 
@@ -41,6 +42,11 @@ export type HandSide = {
   grabY: number;
   /** 比的數字（見 handNumber）；寬限期裡、沒看到是 null */
   fingers: number | null;
+  /** 手掌中心（手腕和四個指根的平均），鏡像後 0..1（x 是畫面寬的比例、y 是高的比例） */
+  palmX: number;
+  palmY: number;
+  /** 手掌大小（手腕到食指根，畫面高的比例）；沒看到是 null。認拍手用 */
+  palmSize: number | null;
 };
 
 /** 沒看到手之後還維持原狀多久（ms） */
@@ -55,8 +61,6 @@ export const MATCH_DIST = 0.3;
 const LABEL_PENALTY = 0.01;
 
 type Track = HandSide & {
-  palmX: number;
-  palmY: number;
   lastSeenMs: number;
   pinchVotes: number;
   labelVotes: number;
@@ -72,6 +76,7 @@ const fresh = (): Track => ({
   fingers: null,
   palmX: 0.5,
   palmY: 0.5,
+  palmSize: null,
   lastSeenMs: -1e9,
   pinchVotes: 0,
   labelVotes: 0,
@@ -204,6 +209,7 @@ export class TwoHands {
       s.palmX = pc.x;
       s.palmY = pc.y;
     }
+    s.palmSize = palmSize(lm, ctx.aspect);
     s.seen = true;
     s.held = false;
     s.lastSeenMs = nowMs;

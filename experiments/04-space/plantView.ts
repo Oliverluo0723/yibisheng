@@ -11,6 +11,7 @@ import {
   scale,
   type V3,
 } from '../../src/growth/branching3d';
+import { defaultFallStyle } from './defaults';
 import { DEFORM_DEPTH, deformable } from './deform';
 
 export type LeafStyle = {
@@ -26,22 +27,12 @@ export type LeafStyle = {
   sets: number;
 };
 
-export const defaultLeafStyle: LeafStyle = {
-  size: 0.13,
-  angle: 50,
-  curl: 0.35,
-  tint: 0.2,
-  sets: 0,
-};
-
 export type StemStyle = {
   /** 第 0 層枝條半徑（世界單位） */
   radius: number;
   /** 老了變細 0..1 */
   ageThin: number;
 };
-
-export const defaultStemStyle: StemStyle = { radius: 0.012, ageThin: 0.4 };
 
 /** 葉片貼圖：先把葉柄轉到圖的正下方，之後葉片幾何只要「底部 = 葉柄」就好。 */
 export type LeafTex = { texture: THREE.CanvasTexture; aspect: number; set: string };
@@ -89,7 +80,6 @@ export type FallStyle = {
   /** 斷枝翻滾的幅度（1 = 草稿的樣子） */
   tumble: number;
 };
-export const defaultFallStyle: FallStyle = { leafFall: 0.32, tumble: 1 };
 
 /** sync() 回報的枯事件：leaf = 落地那一刻、branch = 斷的那一刻 */
 export type WitherViewEvent = { kind: 'leaf' | 'branch'; at: V3; depth: number };
@@ -214,7 +204,7 @@ export class PlantView {
   wither = 0;
   /** 地面的 y，掉下來的東西停在這 */
   groundY = -1.25;
-  fall: FallStyle = { ...defaultFallStyle };
+  fall: FallStyle = defaultFallStyle();
   /** 這株的鹽（用種子）：決定葉、枝各自什麼時候掉，不然幾株會齊步 */
   salt = 0;
   private events: WitherViewEvent[] = [];
@@ -222,6 +212,8 @@ export class PlantView {
   private readonly chains = new Map<number, Chain>();
   private colorW = 0;
   private lastSync = 0;
+  /** 停止生長了（一拍枯園）：不再畫正在長的那一小段 */
+  private stopped = false;
 
   constructor(
     readonly color: THREE.Color,
@@ -300,7 +292,7 @@ export class PlantView {
         const leaf = p.leaves[this.leafDone];
         if (leaf) this.addLeaf(leaf, nowMs);
       }
-      const tips = p.liveTips;
+      const tips = this.stopped ? [] : p.liveTips;
       let n = 0;
       for (const t of tips) {
         if (n >= 400) break;
@@ -322,6 +314,15 @@ export class PlantView {
     const out = this.events;
     this.events = [];
     return out;
+  }
+
+  /**
+   * 停止生長（一拍枯園；外面也不再 step 植物）。正在長的那一小段（芽尖）不是哪條枝的一部分，
+   * 留著的話枝斷掉下去它還懸在半空，所以收掉。
+   */
+  stopGrowing(): void {
+    this.stopped = true;
+    this.tipStems.count = 0;
   }
 
   /** 同一支芽的段和葉算一條枝；第一次看到這支芽時決定它在枯到幾成時斷 */
@@ -614,6 +615,9 @@ export class PlantView {
   }
   get stemCountForTest(): number {
     return this.stemCount;
+  }
+  get tipCountForTest(): number {
+    return this.tipStems.count;
   }
   get chainsForTest(): { phase: Chain['phase']; elevation: number }[] {
     return [...this.chains.values()].map((c) => ({

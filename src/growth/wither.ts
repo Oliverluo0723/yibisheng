@@ -1,3 +1,5 @@
+import { mulberry32 } from './rng';
+
 /**
  * 枯的時鐘（純函式，不碰畫面也不碰聲音）。
  *
@@ -69,4 +71,59 @@ export class PlantWither {
   get value(): number {
     return this.max;
   }
+}
+
+/**
+ * 一拍枯園（拍手、按鍵、面板鈕）：觸發那一刻在場的每一株，從當時的枯度走到 1。
+ * 先空一拍（leadMs，讓音樂先收），每株再錯開 0..staggerMs 起步（跟種子綁，可重現），
+ * 各自花 durationMs 走完。之後才畫的株不受影響。
+ */
+export type SweepOpts = {
+  /** 觸發到第一株開始枯之間空多久（ms） */
+  leadMs: number;
+  /** 每株起步最多錯開多久（ms） */
+  staggerMs: number;
+  /** 一株從開始枯到枯完多久（ms） */
+  durationMs: number;
+};
+
+export const defaultSweepOpts: SweepOpts = { leadMs: 600, staggerMs: 1500, durationMs: 3500 };
+
+/** 這株錯開多久起步（ms）：同一顆種子永遠同一個值，0..staggerMs */
+export function sweepDelayMs(seed: number, staggerMs: number): number {
+  // 跟種子再混一下，不和這株自己長的時候用的亂數序列撞在一起
+  return mulberry32((seed ^ 0x9e3779b9) >>> 0)() * Math.max(0, staggerMs);
+}
+
+/** 一株被掃到之後的枯度：從 from 平滑地走到 1，只增不減 */
+export class PlantSweep {
+  readonly startMs: number;
+
+  constructor(
+    private readonly from: number,
+    triggerMs: number,
+    seed: number,
+    private readonly opts: SweepOpts,
+  ) {
+    this.startMs = triggerMs + opts.leadMs + sweepDelayMs(seed, opts.staggerMs);
+  }
+
+  value(nowMs: number): number {
+    const from = Math.min(1, Math.max(0, this.from));
+    const k = Math.min(1, Math.max(0, (nowMs - this.startMs) / Math.max(1, this.opts.durationMs)));
+    // 起步慢、中間快、收尾慢：看得出「正在發生」，不是一下全掉
+    return from + (1 - from) * k * k * (3 - 2 * k);
+  }
+}
+
+/**
+ * 觸發時誰要枯：還沒被掃過、還沒枯完的那些（回傳索引）。
+ * 回傳空的 = 園子是空的、或已經全枯（或都正在枯）：什麼都不該發生。
+ */
+export function sweepTargets(plants: readonly { wither: number; swept: boolean }[]): number[] {
+  const out: number[] = [];
+  plants.forEach((p, i) => {
+    if (!p.swept && p.wither < 1) out.push(i);
+  });
+  return out;
 }

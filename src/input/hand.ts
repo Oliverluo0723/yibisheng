@@ -2,7 +2,7 @@ import { HandLandmarker } from '@mediapipe/tasks-vision';
 import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import { HandMotion } from './handMotion';
-import { defaultPinchParams, type PinchParams } from './pinch';
+import { defaultPinchParams, type Landmark, type PinchParams, palmCenter } from './pinch';
 import { type Detection, type HandSide, type Side, TwoHands } from './twoHands';
 
 /**
@@ -47,6 +47,11 @@ export class HandTracker {
   /** 每隻手的平滑與補點 */
   readonly motion: Record<Side, HandMotion> = { left: new HandMotion(), right: new HandMotion() };
   private wasSeen: Record<Side, boolean> = { left: false, right: false };
+  /**
+   * 最新一格影像裡看到的手：lm = 關節點（相機畫面的 0..1，沒鏡像）；side = 分給哪隻手（沒分到是 null）。
+   * 給小畫面疊點點用；寬限期裡沿用舊位置的手不在這裡。
+   */
+  seenHands: { side: Side | null; lm: Landmark[] }[] = [];
   params: PinchParams = { ...defaultPinchParams };
   /** 左右手對調（MediaPipe 標反了時用） */
   swap = false;
@@ -193,6 +198,7 @@ export class HandTracker {
     this.motion.left.reset();
     this.motion.right.reset();
     this.wasSeen = { left: false, right: false };
+    this.seenHands = [];
   }
 
   /** 不支援 requestVideoFrameCallback 時，主迴圈每格呼叫；同一格影像不重算 */
@@ -230,6 +236,15 @@ export class HandTracker {
       return { lm, world: result.worldLandmarks[i], label: this.swap ? flip : side };
     });
     this.hands.update(dets, t, { aspect: this.aspect, params: this.params });
+    // 哪個偵測結果分給了哪隻手：手掌中心跟那隻手這一格記下的一樣（同一個算法，所以完全相等）
+    this.seenHands = dets.slice(0, 2).map((d) => {
+      const pc = palmCenter(d.lm);
+      const is = (side: Side) => {
+        const h = this.hands[side];
+        return pc !== null && h.seen && !h.held && h.palmX === pc.x && h.palmY === pc.y;
+      };
+      return { side: is('left') ? 'left' : is('right') ? 'right' : null, lm: d.lm };
+    });
     for (const side of ['left', 'right'] as const) {
       const h = this.hands[side];
       if (h.seen && !h.held) {

@@ -11,7 +11,7 @@ import { HueSaturationShader } from 'three/examples/jsm/shaders/HueSaturationSha
 import { RGBShiftShader } from 'three/examples/jsm/shaders/RGBShiftShader.js';
 import { SepiaShader } from 'three/examples/jsm/shaders/SepiaShader.js';
 import { VignetteShader } from 'three/examples/jsm/shaders/VignetteShader.js';
-import { type DeformParams, defaultDeform, NOISE_GLSL } from './deform';
+import { type DeformParams, NOISE_GLSL } from './deform';
 import type { SoundLevels, SoundSource } from './soundProbe';
 
 /**
@@ -64,30 +64,6 @@ export type FxParams = {
   /** 色調：三個都是 0 時等於沒開。跟聲音時三個一起動 */
   tone: { enabled: boolean; sepia: number; saturation: number; hue: number; follow: Follow };
 };
-
-const noFollow = (amt = 0.8): Follow => ({ src: 'off', amt });
-
-export const defaultFx = (): FxParams => ({
-  deform: defaultDeform(),
-  warp: { enabled: false, amount: 0.03, scale: 3, speed: 0.5, follow: noFollow() },
-  glitch: { enabled: false, wild: false, snow: 30, follow: noFollow(0.5) },
-  rgb: { enabled: false, amount: 0.004, angle: 0, follow: noFollow() },
-  grain: { enabled: false, intensity: 0.5, gray: false, follow: noFollow() },
-  scan: { enabled: false, strength: 0.25, spacing: 3, follow: noFollow() },
-  halftone: {
-    enabled: false,
-    radius: 5,
-    blend: 0.8,
-    gray: false,
-    shape: 1,
-    mode: 2,
-    follow: noFollow(),
-  },
-  dots: { enabled: false, scale: 1, follow: noFollow() },
-  trail: { enabled: false, damp: 0.9, follow: noFollow() },
-  vignette: { enabled: false, darkness: 1.1, offset: 1, follow: noFollow() },
-  tone: { enabled: false, sepia: 0, saturation: -0.4, hue: 0, follow: noFollow() },
-});
 
 /** three 內附的 FilmShader 已經沒有掃描線了，自己補一個 */
 const ScanlineShader = {

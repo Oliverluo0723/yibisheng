@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>草稿：推高的律動（試聽）</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 32px 24px 140px;
+        background: #14121a;
+        color: #e9e4f5;
+        font-family: 'Noto Serif TC', 'Songti TC', Georgia, serif;
+        max-width: 760px;
+        margin-inline: auto;
+      }
+      h1 { font-weight: normal; font-size: 1.4rem; margin: 0 0 4px; }
+      .note { color: #a59fc7; font-size: 0.85rem; line-height: 1.7; margin: 0 0 24px; }
+      .tag { color: #e0a070; }
+      #state {
+        font-size: 0.9rem;
+        color: #a59fc7;
+        margin: 16px 0 10px;
+        font-variant-numeric: tabular-nums;
+        min-height: 1.4em;
+      }
+      #state b { color: #e9e4f5; font-weight: normal; }
+      #grid { display: grid; grid-template-columns: 4em repeat(16, 1fr); gap: 3px; align-items: center; }
+      #grid .lab { font-size: 0.8rem; color: #a59fc7; }
+      #grid .c { height: 22px; border-radius: 3px; background: #24212e; }
+      #grid .c.beat { background: #2e2a3b; }
+      #grid .c.on { background: #b9a8ff; }
+      #grid .c.cut { background: #5a2f3a; }
+      #grid .c.now { outline: 1.5px solid #fcfaf2; outline-offset: 1px; }
+      #desc { margin: 22px 0; font-size: 0.95rem; line-height: 1.8; min-height: 5.4em; }
+      .sliders { display: grid; grid-template-columns: 9em 1fr 3.5em; gap: 8px 12px; align-items: center; font-size: 0.85rem; }
+      .sliders output { color: #a59fc7; font-variant-numeric: tabular-nums; }
+      input[type='range'] { width: 100%; accent-color: #b9a8ff; }
+      label.chk { display: block; margin-top: 14px; font-size: 0.85rem; color: #a59fc7; }
+      #bar {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        display: flex;
+        gap: 8px;
+        justify-content: center;
+        flex-wrap: wrap;
+        padding: 14px 12px 18px;
+        background: #1d1a26;
+        border-top: 1px solid #2e2a3b;
+      }
+      #bar button {
+        font: inherit;
+        font-size: 0.95rem;
+        color: #e9e4f5;
+        background: #2e2a3b;
+        border: 1px solid #443e57;
+        border-radius: 8px;
+        padding: 10px 16px;
+        cursor: pointer;
+      }
+      #bar button.on { background: #b9a8ff; color: #14121a; border-color: #b9a8ff; }
+      #bar button#stop { background: none; }
+      #bar button.cur { outline: 2px solid #e0a070; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <h1>推高的律動 <span class="tag">（草稿，試聽完會刪）</span></h1>
+    <p class="note">
+      要回答的問題：推高時的重低音和律動要哪一種。按下面任一顆開始，換段會在下一個小節線切過去。<br />
+      請用你平常試玩的喇叭聽。四段的和弦、弦樂墊、切碎都一樣，只有大鼓、低音、反拍不同。
+    </p>
+
+    <div id="state">還沒開始。</div>
+    <div id="grid"></div>
+    <div id="desc"></div>
+
+    <div class="sliders">
+      <span>速度 bpm</span><input id="bpm" type="range" min="80" max="130" step="1" value="100" /><output></output>
+      <span>超低頻（55–98 Hz）</span><input id="sub" type="range" min="0" max="1.5" step="0.01" value="1" /><output></output>
+      <span>泛音層（150–900 Hz）</span><input id="harm" type="range" min="0" max="1.5" step="0.01" value="1" /><output></output>
+      <span>失真量</span><input id="drive" type="range" min="0.3" max="2.5" step="0.01" value="1" /><output></output>
+      <span>大鼓</span><input id="kick" type="range" min="0" max="1.5" step="0.01" value="1" /><output></output>
+    </div>
+    <label class="chk"><input id="bg" type="checkbox" checked /> 背景層（弦樂墊、切碎）——關掉只聽大鼓、低音、反拍</label>
+
+    <div id="bar">
+      <button type="button" data-v="auto">自動：無聲 → A → B／C</button>
+      <button type="button" data-v="brew">醞釀：壓著</button>
+      <button type="button" data-v="a">A 半拍速重擊</button>
+      <button type="button" data-v="b">B 變異碎拍</button>
+      <button type="button" data-v="c">C 失真四四拍</button>
+      <button type="button" id="stop">■ 停</button>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

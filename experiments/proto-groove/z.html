@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>草稿：照參考曲的特徵（試聽）</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 32px 24px 230px;
+        background: #14121a;
+        color: #e9e4f5;
+        font-family: 'Noto Serif TC', 'Songti TC', Georgia, serif;
+        max-width: 760px;
+        margin-inline: auto;
+      }
+      h1 { font-weight: normal; font-size: 1.4rem; margin: 0 0 4px; }
+      .note { color: #a59fc7; font-size: 0.85rem; line-height: 1.7; margin: 0 0 24px; }
+      .tag { color: #e0a070; }
+      #state {
+        font-size: 0.9rem;
+        color: #a59fc7;
+        margin: 16px 0 10px;
+        font-variant-numeric: tabular-nums;
+        min-height: 2.8em;
+        line-height: 1.6;
+      }
+      #state b { color: #e9e4f5; font-weight: normal; }
+      #grid { display: grid; grid-template-columns: 4em repeat(16, 1fr); gap: 3px; align-items: center; }
+      #grid .lab { font-size: 0.8rem; color: #a59fc7; }
+      #grid .c { height: 22px; border-radius: 3px; background: #24212e; }
+      #grid .c.beat { background: #2e2a3b; }
+      #grid .c.on { background: #b9a8ff; }
+      #grid .c.on.weak { background: #6f6499; }
+      #grid .c.t1 { background: #b9a8ff; }
+      #grid .c.t2 { background: #8f80d6; }
+      #grid .c.t3 { background: #e0a070; }
+      #grid .c.t4 { background: #a0705a; }
+      #grid .c.now { outline: 1.5px solid #fcfaf2; outline-offset: 1px; }
+      #desc { margin: 18px 0; font-size: 0.95rem; line-height: 1.8; min-height: 3.6em; }
+      #meter {
+        margin: 0 0 22px;
+        padding: 12px 14px;
+        border: 1px solid #2e2a3b;
+        border-radius: 8px;
+        font-size: 0.85rem;
+        font-variant-numeric: tabular-nums;
+      }
+      #meter table { border-collapse: collapse; width: 100%; }
+      #meter td, #meter th { padding: 3px 8px; text-align: right; font-weight: normal; }
+      #meter th { color: #a59fc7; }
+      #meter td:first-child, #meter th:first-child { text-align: left; }
+      #meter .bar { display: inline-block; height: 8px; background: #b9a8ff; border-radius: 2px; vertical-align: middle; }
+      #meter .foot { margin-top: 8px; color: #a59fc7; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+      #meter .foot b { color: #e9e4f5; font-weight: normal; }
+      #meter button {
+        font: inherit;
+        color: #e9e4f5;
+        background: #2e2a3b;
+        border: 1px solid #443e57;
+        border-radius: 6px;
+        padding: 3px 10px;
+        cursor: pointer;
+      }
+      .sliders { display: grid; grid-template-columns: 9em 1fr 4.5em; gap: 8px 12px; align-items: center; font-size: 0.85rem; }
+      .sliders output { color: #a59fc7; font-variant-numeric: tabular-nums; }
+      input[type='range'] { width: 100%; accent-color: #b9a8ff; }
+      #bar {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 12px 12px 16px;
+        background: #1d1a26;
+        border-top: 1px solid #2e2a3b;
+      }
+      #bar .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+      #bar button {
+        font: inherit;
+        font-size: 0.95rem;
+        color: #e9e4f5;
+        background: #2e2a3b;
+        border: 1px solid #443e57;
+        border-radius: 8px;
+        padding: 8px 14px;
+        cursor: pointer;
+      }
+      #bar button.on { background: #b9a8ff; color: #14121a; border-color: #b9a8ff; }
+      #bar button.cur { outline: 2px solid #e0a070; outline-offset: 2px; }
+      #bar button#stop { background: none; }
+      details.blk { margin: 22px 0 0; border: 1px solid #2e2a3b; border-radius: 8px; padding: 10px 14px; }
+      details.blk summary { cursor: pointer; color: #e0a070; }
+      #extras button,
+      #rec button {
+        font: inherit;
+        font-size: 0.85rem;
+        color: #e9e4f5;
+        background: #2e2a3b;
+        border: 1px solid #443e57;
+        border-radius: 6px;
+        padding: 3px 10px;
+        cursor: pointer;
+      }
+      #rec button:disabled { opacity: 0.4; cursor: default; }
+      .ex-row { display: grid; grid-template-columns: 8em 1fr 3.5em auto; gap: 4px 10px; align-items: center; margin: 10px 0 0; font-size: 0.85rem; }
+      .ex-row .ex-hint, .ex-row .ex-need { grid-column: 1 / -1; color: #a59fc7; font-size: 0.8rem; }
+      .ex-row .ex-need { color: #e0a070; }
+      .ex-row output { color: #a59fc7; font-variant-numeric: tabular-nums; }
+      #pad {
+        position: relative;
+        margin: 14px 0 4px;
+        height: 160px;
+        border-radius: 8px;
+        background: #1d1a26;
+        border: 1px dashed #443e57;
+        touch-action: none;
+        user-select: none;
+      }
+      #pad::before { content: '畫這裡（喉音）：按住拖，慢＝嗚、快＝啊；越上面音越高'; position: absolute; left: 12px; top: 10px; color: #6f6499; font-size: 0.8rem; }
+      #pad::after { content: attr(data-msg); position: absolute; left: 12px; bottom: 10px; color: #e0a070; font-size: 0.8rem; }
+      #pad.down { background: #24212e; border-color: #b9a8ff; }
+      .rec-note { font-size: 0.85rem; color: #a59fc7; line-height: 1.7; }
+      .rec-slot { margin: 12px 0 0; padding: 8px 10px; border-radius: 6px; background: #1d1a26; font-size: 0.85rem; }
+      .rec-slot.drag { outline: 2px dashed #b9a8ff; }
+      .rec-title { color: #e9e4f5; }
+      .rec-hint { color: #a59fc7; font-size: 0.8rem; margin: 2px 0 6px; }
+      .rec-btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+      .rec-meter { display: inline-block; width: 90px; height: 8px; background: #2e2a3b; border-radius: 2px; overflow: hidden; }
+      .rec-meter span { display: block; height: 100%; width: 0%; background: #b9a8ff; }
+      .rec-status { display: block; margin-top: 4px; color: #a59fc7; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <h1>照參考曲的特徵 <span class="tag">（草稿，試聽完會刪）</span></h1>
+    <p class="note">
+      目標：很暗（3 kHz 以上不到 1%）、低頻佔四成以上、中頻一直是滿的、音量平、4 小節一個樂句原樣重複。<br />
+      D 小調五聲、沒有和弦進行。上排換「層」（之後接作品的熱度），下排換「型」，都在下一個小節線切。
+    </p>
+
+    <div id="state">還沒開始。</div>
+    <div id="grid"></div>
+    <div id="desc"></div>
+
+    <div id="meter">
+      <table>
+        <thead>
+          <tr><th>頻段</th><th>現在</th><th>目標</th><th style="width: 40%"></th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <div class="foot">
+        <span>RMS <b id="m-rms">—</b> dBFS</span>
+        <span>波峰因數 <b id="m-crest">—</b> dB（目標 10–12）</span>
+        <span>累積 <b id="m-sec">0</b> 秒</span>
+        <button type="button" id="m-reset">歸零</button>
+      </div>
+    </div>
+
+    <div class="sliders">
+      <span>速度 bpm</span><input id="bpm" type="range" min="76" max="104" step="1" value="100" /><output></output>
+      <span>總線低通 Hz</span><input id="lp" type="range" min="1500" max="6000" step="50" value="3500" /><output></output>
+      <span>重擊長度</span><input id="len" type="range" min="0.5" max="2" step="0.01" value="1" /><output></output>
+      <span>超低層（D1）</span><input id="sub" type="range" min="0" max="1.5" step="0.01" value="1" /><output></output>
+      <span>泛音層</span><input id="harm" type="range" min="0" max="1.5" step="0.01" value="1" /><output></output>
+      <span>怪聲</span><input id="vox" type="range" min="0" max="1.5" step="0.01" value="1" /><output></output>
+      <span>低鳴</span><input id="drone" type="range" min="0" max="1.5" step="0.01" value="1" /><output></output>
+      <span>株數</span><input id="treeN" type="range" min="1" max="4" step="1" value="2" /><output></output>
+      <span>樹聲音量</span><input id="treeVol" type="range" min="0" max="1.5" step="0.01" value="1" /><output></output>
+      <span>樹聲明暗 Hz</span><input id="treeTone" type="range" min="600" max="3000" step="10" value="1200" /><output></output>
+      <span>樹聲音高範圍</span><input id="treeRange" type="range" min="0" max="1" step="0.01" value="0.5" /><output></output>
+    </div>
+
+    <details class="blk" open>
+      <summary>特別聲音</summary>
+      <div id="extras"></div>
+      <div id="pad"></div>
+    </details>
+
+    <details class="blk" open>
+      <summary>錄音區（你自己的聲音）</summary>
+      <div id="rec"></div>
+    </details>
+
+    <div id="bar">
+      <div class="row">
+        <button type="button" data-l="auto">自動</button>
+        <button type="button" data-l="0">無聲</button>
+        <button type="button" data-l="1">層 1 低鳴</button>
+        <button type="button" data-l="2">層 2 鼓型</button>
+        <button type="button" data-l="3">層 3 滿</button>
+        <button type="button" id="stop">■ 停</button>
+      </div>
+      <div class="row">
+        <button type="button" data-t="none">樹聲：無</button>
+        <button type="button" data-t="yin">吟</button>
+        <button type="button" data-t="wood">木</button>
+        <button type="button" data-t="bell">暗鐘</button>
+        <button type="button" data-t="human" hidden>人</button>
+        <span style="width: 16px"></span>
+        <button type="button" data-p="0">型一 滾</button>
+        <button type="button" data-p="1">型二 沉</button>
+      </div>
+    </div>
+    <script type="module" src="./z.ts"></script>
+  </body>
+</html>

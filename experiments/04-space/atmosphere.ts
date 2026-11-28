@@ -12,6 +12,7 @@
  * 選了圖片 / 影片背景時整組藏起來。
  */
 import * as THREE from 'three';
+import { defaultAtmosphere } from './defaults';
 
 export type AtmosphereParams = {
   /** 天的漸層與暈染有多明顯，0 = 純紙色（原本的樣子） */
@@ -22,13 +23,6 @@ export type AtmosphereParams = {
   motes: number;
   /** 地上的草有多密，0 = 沒有 */
   grass: number;
-};
-
-export const defaultAtmosphere: AtmosphereParams = {
-  sky: 1,
-  hills: 0.6,
-  motes: 0.7,
-  grass: 0.5,
 };
 
 /**
@@ -517,7 +511,7 @@ export class Atmosphere {
   /** 草實際種了幾片（滑桿 1 = 全部） */
   private readonly grassTotal: number;
   private colors = atmosphereColors('#ffffff', '#888888', false);
-  private params: AtmosphereParams = { ...defaultAtmosphere };
+  private params: AtmosphereParams = defaultAtmosphere();
   private dark = false;
 
   /** groundY = 地面的高度（影子那一面）；暈染的地放在它下面一點點，才不會和影子搶 */
