@@ -36,6 +36,7 @@ import {
 import type { AtmosphereParams } from './atmosphere';
 import type { Follow, FxParams } from './effects';
 import type { FallStyle, LeafStyle, StemStyle } from './plantView';
+import { RECORD_TITLE } from './recordUi';
 import type { SoundLevels, SoundSource } from './soundProbe';
 
 /** 面板綁的整份設定。打開頁面時的預設值都在 defaults.ts（用面板上的中文名稱搜得到） */
@@ -674,8 +675,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   const record = actions.record;
   const recordBtn = record ? el('button', 'ui-dock-btn ui-action', '錄影') : null;
   if (recordBtn && record) {
-    recordBtn.title =
-      'V　畫面和聲音錄成 mp4（再按一次停）。介面、游標、網格的座標小字不會進影片；錄的途中改視窗大小會先存檔';
+    recordBtn.title = RECORD_TITLE;
     recordBtn.onclick = () => record();
   }
   for (const [label, key, fn] of [

@@ -45,6 +45,7 @@ import { updateDeform } from './deform';
 import { Effects, followGain } from './effects';
 import { BG_SOLID, createUI, SPECIES, type State } from './panel';
 import { type LeafTex, makeLeafTextures, PlantView } from './plantView';
+import { recordStatus, recordToggle, sameView, takesRecordKey, type ViewSize } from './recordUi';
 import { heatLabel, soundKind, witherLeadMs } from './soundMode';
 import { SoundProbe } from './soundProbe';
 import { GrassView, type Grower, LILY_RED, LilacView, LilyView, StockView } from './species';
@@ -823,13 +824,24 @@ function applyCanvasSize(ratio: number) {
 
 function toggleRecord() {
   if (recBusy) return;
-  if (capture.recording) void stopRecord();
+  if (recordToggle({ recording: capture.recording, pending: recordRatio !== null }) === 'stop')
+    void stopRecord();
   else void startRecord();
 }
+
+/** 現在的視窗大小與像素比（開始錄時記一份，resize 時比對） */
+const viewNow = (): ViewSize => ({
+  w: window.innerWidth,
+  h: window.innerHeight,
+  dpr: window.devicePixelRatio,
+});
+/** 開始錄時的視窗；沒在錄是 null */
+let recView: ViewSize | null = null;
 
 /** 收掉錄影用的東西、畫布放回平常的大小（同步做完，resize 才接得下去） */
 function endRecordState() {
   recordRatio = null;
+  recView = null;
   applyCanvasSize(normalRatio());
   tap?.dispose();
   tap = null;
@@ -857,6 +869,7 @@ async function startRecord() {
       state.record.maxLong,
     );
     applyCanvasSize(recordRatio);
+    recView = viewNow();
     const stream = mergeStreams(renderer.domElement, tap.stream);
     if (!capture.start(stream, format, state.record.mbps * 1e6)) {
       for (const t of stream.getTracks()) t.stop();
@@ -875,14 +888,15 @@ async function startRecord() {
   }
 }
 
-async function stopRecord(note?: string) {
+/** reason：被迫停下的原因（視窗大小變了、錄影中斷了）；自己按停是 undefined */
+async function stopRecord(reason?: string) {
   recBusy = true;
   try {
     const done = capture.stop();
     endRecordState();
     const blob = await done;
     if (!blob) {
-      status(note || '沒錄到東西');
+      status(recordStatus(reason, null));
       return;
     }
     const name = `04-空間-${Date.now()}.${recExt}`;
@@ -893,7 +907,7 @@ async function stopRecord(note?: string) {
     a.click();
     // 檔案大：等下載真的開始再放掉
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    status(note || `已存檔：${name}`);
+    status(recordStatus(reason, name));
   } catch (err) {
     console.error(err);
     status('錄影存檔失敗（看 console）');
@@ -911,7 +925,7 @@ function stepRecord() {
       panel.setRecording(capture.elapsedMs);
     }
   } else if (recordRatio !== null && !recBusy) {
-    void stopRecord('錄影中斷了，已存下前面的部分');
+    void stopRecord('錄影中斷了');
   }
 }
 
@@ -1082,8 +1096,9 @@ window.addEventListener('keydown', (ev) => {
     syncSound();
   } else if (k === 'z') undo();
   else if (k === 's') save();
-  else if (k === 'v') toggleRecord();
-  else if (k === 'c') clear();
+  else if (k === 'v') {
+    if (takesRecordKey(ev)) toggleRecord();
+  } else if (k === 'c') clear();
   else if (k === 'k') witherAll();
   else if (k === 'h') document.body.classList.toggle('hide-hud');
   else if (k === '`') panel.toggleSettings();
@@ -1094,8 +1109,9 @@ window.addEventListener('keydown', (ev) => {
 
 window.addEventListener('resize', () => {
   // 影片的大小在開始錄時就定了：大小一變，這一段先收尾存檔（stopRecord 同步把畫布放回平常的比例）
-  if (capture.recording)
-    void stopRecord('視窗大小變了，錄影先存檔（要在表演模式錄：先按 F 再按 V）');
+  // 瀏覽器有時送 resize 但大小沒變：那種不停
+  if (capture.recording && recView && !sameView(recView, viewNow()))
+    void stopRecord('視窗大小變了（要在表演模式錄：先按 F 再按 V）');
   fitBackground();
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
