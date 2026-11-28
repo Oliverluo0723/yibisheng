@@ -44,6 +44,7 @@ import { applyPerformPreset, defaultPen, defaultState } from './defaults';
 import { updateDeform } from './deform';
 import { Effects, followGain } from './effects';
 import { BG_SOLID, createUI, SPECIES, type State } from './panel';
+import type { StrokeStart } from './performance';
 import { type LeafTex, makeLeafTextures, PlantView } from './plantView';
 import { recordStatus, recordToggle, sameView, takesRecordKey, type ViewSize } from './recordUi';
 import { heatLabel, soundKind, witherLeadMs } from './soundMode';
@@ -294,9 +295,10 @@ function fitBackground() {
 }
 
 // ---------- 植物 ----------
+/** 現場正在畫的這一筆：筆尖、對準鏡頭的面、平均方向這些輸入的狀態；場景那邊的資料在 strokes.get(no) */
 type Drawing = {
-  view: PlantView;
-  points: V3[];
+  /** 這一筆的編號（strokes、items 用它認） */
+  no: number;
   last: PenSample;
   lastWorld: V3;
   lifted: boolean;
@@ -311,16 +313,29 @@ type Drawing = {
   worldPerPx: number;
   /** 這一筆是手畫的（手不見、關掉手勢時要收筆；滑鼠畫的不管） */
   byHand: boolean;
+};
+let drawing: Drawing | null = null;
+/** 一筆在場景裡的資料（現場和重播共用）；放開前的主幹點、筆速樣本都在這裡 */
+type StrokeScene = {
+  no: number;
+  view: PlantView;
   /** 這一筆要長什麼（SPECIES 的索引） */
   kind: number;
   color: THREE.Color;
+  points: V3[];
   /** 每幀的筆速（0..1），放開後交給聲音分析手勢 */
   samples: GestureSample[];
 };
-let drawing: Drawing | null = null;
+const strokes = new Map<number, StrokeScene>();
+/** 下一筆的編號 */
+let nextStrokeNo = 1;
 /** 每一筆：畫出來的主莖（PlantView）+ 放開後長出的東西 */
 /** voice = 這株的植物名，聲音引擎用它決定「一種植物一種聲音」 */
 type Item = {
+  /** 這一筆的編號（= strokes 的 key） */
+  no: number;
+  /** 下筆了、還沒放開長出來（sceneFinish 之前）：一拍枯園不算在場 */
+  open: boolean;
   view: PlantView;
   grower?: Grower;
   wasAlive?: boolean;
@@ -403,6 +418,99 @@ function startAudio(): Promise<void> {
   return basicStarted ?? Promise.resolve();
 }
 
+// ---------- 對場景做的事 ----------
+// 現場（beginDraw、stepDrawing…）和重播都只透過這組函式動場景：這裡不讀 drawing、筆尖、滑鼠，
+// 要的東西都從參數和 strokes.get(no) 來。
+
+/** 網格底下那行字的開頭：種類、主幹點數 */
+const gridNote = (st: StrokeScene) => `${SPECIES[st.kind]?.name ?? ''} · ${st.points.length} 點`;
+
+/** 下筆：開一株 PlantView、放進 items 與 strokes、網格從這裡開始 */
+function sceneBegin(s: StrokeStart): void {
+  const color = new THREE.Color(s.color);
+  const view = new PlantView(color, leafTex, s.leaf, s.stem);
+  view.groundY = GROUND_Y;
+  scene.add(view.group);
+  items.push({ no: s.no, open: true, view, byHand: s.byHand, downAt: performance.now() });
+  strokes.set(s.no, { no: s.no, view, kind: s.kind, color, points: [s.start], samples: [] });
+  // 格子大小照下筆這一刻的遠近（重播時鏡頭這一刻也在同一個位置）
+  grid.begin(camera, controls.target, niceStep(GRID_CELL_PX * facingPlane().worldPerPx));
+}
+
+/** 一段莖 a → b（半徑 r）；main＝放開前畫的，算進主幹的點（收筆漸細那段不算） */
+function sceneSegment(no: number, a: V3, b: V3, r: number, main: boolean): void {
+  const st = strokes.get(no);
+  if (!st) return;
+  grid.track(b, gridNote(st));
+  st.view.addStem(a, b, r);
+  if (main) st.points.push(b);
+}
+
+/** 這一格的筆速（0..1，放開前才有） */
+function sceneSpeed(no: number, v: number): void {
+  const st = strokes.get(no);
+  if (!st) return;
+  witherClock.activity(performance.now());
+  st.samples.push({ t: performance.now(), speed: v });
+  // 暗：筆按著在畫，喉音跟著筆速張開
+  ritual()?.penMove(v);
+}
+
+/** 放開（之後是收筆漸細） */
+function sceneLift(_no: number): void {
+  ritual()?.penUp();
+}
+
+/**
+ * 長出來（收筆漸細結束，或復原、清空、下一筆時還沒收完的那一筆）。
+ * seed、heat（那一刻的熱度）、grow（有沒有開生長）、normal（整筆的平均方向）由呼叫的人給：
+ * 現場當下量，重播用記下來的，長的量才會一樣。
+ */
+function sceneFinish(
+  no: number,
+  f: { seed: number; heat: number; grow: boolean; normal: V3 },
+): void {
+  const st = strokes.get(no);
+  const item = items.find((x) => x.no === no);
+  if (item) item.open = false;
+  // 復原、清空時還按著的筆：喉音也收
+  ritual()?.penUp();
+  grid.commit();
+  if (!f.grow || !st || st.points.length < 2) return;
+  if (!item) return;
+  const seed = f.seed;
+  const rng = mulberry32(seed);
+  const now = performance.now();
+  const sp = state.species;
+  const tint = sp.useSwatch ? st.color : undefined;
+  const fp = { density: sp.density, height: sp.height };
+  item.voice = SPECIES[st.kind]?.name;
+  item.id = seed;
+  const info = { id: seed, gesture: analyzeGesture(st.samples) };
+  item.gesture = info.gesture;
+  // 這一筆算進熱度；放開那一刻的熱度（f.heat）決定它長多少（押花樹）
+  heat.add(now, ARC_HEAT_BUMP.plant);
+  witherClock.activity(now);
+  if (st.kind === 0) {
+    const params = arcGrowth(state.growth, f.heat, state.arc);
+    st.view.plant = new Plant3D(st.points, params, seed, f.normal);
+    st.view.salt = seed;
+    item.wither = new PlantWither(witherClock.seconds);
+    engine().onPlantStart?.(seed, item.voice, info);
+    if (arcLevel(f.heat, state.arc).burst) status('翻面：這一筆長滿');
+    return;
+  }
+  let grower: Grower;
+  if (st.kind === 1) grower = new GrassView(planGrass(st.points, fp, rng), now, tint);
+  else if (st.kind === 2)
+    grower = new LilyView(planLily(st.points, fp, rng), now, tint ?? new THREE.Color(LILY_RED));
+  else if (st.kind === 4) grower = new LilacView(planLilac(st.points, fp, rng), now, tint);
+  else grower = new StockView(planStock(st.points, fp, rng), now, tint);
+  item.grower = grower;
+  scene.add(grower.group);
+  engine().onPlantStart?.(seed, item.voice, info);
+}
+
 /** 下筆（滑鼠左鍵或左手捏）：x、y 是螢幕像素 */
 function beginDraw(x: number, y: number, byHand = false): boolean {
   void startAudio();
@@ -414,15 +522,19 @@ function beginDraw(x: number, y: number, byHand = false): boolean {
   const start = screenToPlane(x, y, plane);
   if (!start) return false;
   const color = new THREE.Color(pickColor().hex);
-  const view = new PlantView(color, leafTex, { ...state.leaf }, { ...state.stem });
-  view.groundY = GROUND_Y;
-  scene.add(view.group);
-  items.push({ view, byHand, downAt: performance.now() });
+  const no = nextStrokeNo++;
+  sceneBegin({
+    no,
+    start,
+    kind: state.species.kind,
+    color: `#${color.getHexString()}`,
+    leaf: { ...state.leaf },
+    stem: { ...state.stem },
+    byHand,
+  });
   const first = pen.reset(x, y);
-  grid.begin(camera, controls.target, niceStep(GRID_CELL_PX * worldPerPx));
   drawing = {
-    view,
-    points: [start],
+    no,
     last: first,
     lastWorld: start,
     lifted: false,
@@ -433,9 +545,6 @@ function beginDraw(x: number, y: number, byHand = false): boolean {
     normalSum: { x: normal.x, y: normal.y, z: normal.z },
     worldPerPx,
     byHand,
-    kind: state.species.kind,
-    color,
-    samples: [],
   };
   renderHud();
   return true;
@@ -448,7 +557,7 @@ function liftDraw(x: number, y: number) {
   drawing.tx = x;
   drawing.ty = y;
   pen.lift();
-  ritual()?.penUp();
+  sceneLift(drawing.no);
 }
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
@@ -533,64 +642,33 @@ function stepHand(now: number, dtMs: number) {
   }
 }
 
+/** 現場的長出來：種子、熱度在這一刻量，交給 sceneFinish */
 function finishDrawing() {
   const d = drawing;
   if (!d) return;
   drawing = null;
-  // 復原、清空時還按著的筆：喉音也收
-  ritual()?.penUp();
-  grid.commit();
-  if (!state.grow.enabled || d.points.length < 2) return;
-  const seed = hashString(`${performance.now()}-${d.points.length}`);
-  const item = items.find((x) => x.view === d.view);
-  if (!item) return;
-  const rng = mulberry32(seed);
-  const now = performance.now();
-  const sp = state.species;
-  const tint = sp.useSwatch ? d.color : undefined;
-  const fp = { density: sp.density, height: sp.height };
-  item.voice = SPECIES[d.kind]?.name;
-  item.id = seed;
-  const info = { id: seed, gesture: analyzeGesture(d.samples) };
-  item.gesture = info.gesture;
-  // 這一筆算進熱度；放開那一刻的熱度決定它長多少（押花樹）
-  const h = heat.value(now);
-  heat.add(now, ARC_HEAT_BUMP.plant);
-  witherClock.activity(now);
-  if (d.kind === 0) {
-    const params = arcGrowth(state.growth, h, state.arc);
-    d.view.plant = new Plant3D(d.points, params, seed, d.normal);
-    d.view.salt = seed;
-    item.wither = new PlantWither(witherClock.seconds);
-    engine().onPlantStart?.(seed, item.voice, info);
-    if (arcLevel(h, state.arc).burst) status('翻面：這一筆長滿');
-    return;
-  }
-  let grower: Grower;
-  if (d.kind === 1) grower = new GrassView(planGrass(d.points, fp, rng), now, tint);
-  else if (d.kind === 2)
-    grower = new LilyView(planLily(d.points, fp, rng), now, tint ?? new THREE.Color(LILY_RED));
-  else if (d.kind === 4) grower = new LilacView(planLilac(d.points, fp, rng), now, tint);
-  else grower = new StockView(planStock(d.points, fp, rng), now, tint);
-  item.grower = grower;
-  scene.add(grower.group);
-  engine().onPlantStart?.(seed, item.voice, info);
+  const n = strokes.get(d.no)?.points.length ?? 0;
+  sceneFinish(d.no, {
+    seed: hashString(`${performance.now()}-${n}`),
+    // 放開那一刻的熱度決定它長多少（押花樹）
+    heat: heat.value(performance.now()),
+    grow: state.grow.enabled,
+    normal: d.normal,
+  });
 }
 
 function stepDrawing() {
   const d = drawing;
   if (!d) return;
+  const st = strokes.get(d.no);
+  if (!st) return;
   const s = d.lifted ? pen.step(d.tx, d.ty) : pen.step(mouseX, mouseY);
   // 每一格重新對準鏡頭：畫到一半轉畫面，筆跡跟著轉、變成立體的線
   const f = facingPlane();
   d.plane = f.plane;
   d.worldPerPx = f.worldPerPx;
   if (!d.lifted) {
-    witherClock.activity(performance.now());
-    const speed = Math.min(1, s.speed / penParams.maxSpeed);
-    d.samples.push({ t: performance.now(), speed });
-    // 暗：筆按著在畫，喉音跟著筆速張開
-    ritual()?.penMove(speed);
+    sceneSpeed(d.no, Math.min(1, s.speed / penParams.maxSpeed));
     d.normalSum.x += f.normal.x;
     d.normalSum.y += f.normal.y;
     d.normalSum.z += f.normal.z;
@@ -604,16 +682,17 @@ function stepDrawing() {
   }
   const w = screenToPlane(s.x, s.y, d.plane);
   if (w) {
-    grid.track(w, `${SPECIES[d.kind]?.name ?? ''} · ${d.points.length} 點`);
     // 押花樹的主莖粗；草和花的那一筆只是細細的「種下去的線」
-    const r = Math.max(0.0015, s.width * d.worldPerPx * (d.kind === 0 ? 0.35 : 0.1));
+    const r = Math.max(0.0015, s.width * d.worldPerPx * (st.kind === 0 ? 0.35 : 0.1));
     const dx = w.x - d.lastWorld.x;
     const dy = w.y - d.lastWorld.y;
     const dz = w.z - d.lastWorld.z;
     if (Math.hypot(dx, dy, dz) > d.worldPerPx * 1.5) {
-      d.view.addStem(d.lastWorld, w, r);
+      sceneSegment(d.no, d.lastWorld, w, r, !d.lifted);
       d.lastWorld = w;
-      if (!d.lifted) d.points.push(w);
+    } else {
+      // 不夠長、不成一段的這一格：網格的框照樣跟著筆尖走（只有現場有；重播只跟著成段的點，差不到一格）
+      grid.track(w, gridNote(st));
     }
   }
   d.last = s;
@@ -680,14 +759,25 @@ window.addEventListener('drop', (ev) => {
 function removedFromScene(it: Item) {
   if (it.id !== undefined) engine().onPlantRemove?.(it.id);
 }
+/** 拿掉一株（復原、拍手連帶的筆收回）：從畫面、聲音、items 與 strokes 拿掉 */
+function sceneRemove(no: number): void {
+  strokes.delete(no);
+  const i = items.findIndex((it) => it.no === no);
+  const it = items[i];
+  if (!it) return;
+  items.splice(i, 1);
+  // 現場的復原、拍手收筆在這之前都已經清過網格；重播沒有那一步，這裡也清（清兩次一樣）
+  grid.clear();
+  it.view.dispose();
+  it.grower?.dispose();
+  removedFromScene(it);
+}
 function undo() {
   finishDrawing();
   grid.clear();
-  const last = items.pop();
+  const last = items[items.length - 1];
   if (!last) return;
-  last.view.dispose();
-  last.grower?.dispose();
-  removedFromScene(last);
+  sceneRemove(last.no);
 }
 function clear() {
   finishDrawing();
@@ -698,6 +788,7 @@ function clear() {
     removedFromScene(it);
   }
   items = [];
+  strokes.clear();
 }
 /** 這株現在枯到幾成（四種花草看自己的 wilt，押花樹和沒長東西的線看 view） */
 function witherOf(it: Item): number {
@@ -733,11 +824,12 @@ function adoptPlants(t: ToneSound) {
  * 一拍枯園（拍手、K、面板鈕）：在場的每一株停止生長，空一拍、錯開起步，幾秒內枯完；
  * 熱度歸零，鋼琴、推高跟著退（聲音那邊每格吃這份熱度），下一筆從冷的開始。
  * 暗（ritual）：音樂先收——下一個小節線直接退到無聲，再空一拍才開始枯（拍手設計的順序）。
- * 正在畫、還沒長的那一筆不算在場（放開後從 0 開始）。空的、或已經全枯（或都正在枯）：什麼都不做。
+ * 正在畫、還沒長的那一筆（open）不算在場（放開後從 0 開始）。空的、或已經全枯（或都正在枯）：什麼都不做。
+ * 回傳有沒有真的做。
  */
-function witherAll(): boolean {
+function sceneWitherAll(): boolean {
   const now = performance.now();
-  const present = items.filter((it) => it.view !== drawing?.view);
+  const present = items.filter((it) => !it.open);
   const targets = sweepTargets(
     present.map((it) => ({
       wither: witherOf(it),
@@ -765,6 +857,10 @@ function witherAll(): boolean {
   heatShown = -1;
   return true;
 }
+/** 一拍枯園（拍手、K、面板鈕）：見 sceneWitherAll */
+function witherAll(): boolean {
+  return sceneWitherAll();
+}
 
 /**
  * 拍手連帶的筆：拍的時候兩手轉成側面，可能被當成「捏」而下筆。
@@ -773,17 +869,14 @@ function witherAll(): boolean {
 function cancelHandStrokes(since: number) {
   const stray = items.filter((it) => it.byHand && (it.downAt ?? Number.NEGATIVE_INFINITY) >= since);
   if (stray.length === 0) return;
-  if (drawing && stray.some((it) => it.view === drawing?.view)) {
+  const d = drawing;
+  if (d && stray.some((it) => it.no === d.no)) {
+    // 正在畫的那一筆也在裡面：不長出來，喉音收掉
     drawing = null;
-    ritual()?.penUp();
+    sceneLift(d.no);
   }
   grid.clear();
-  for (const it of stray) {
-    it.view.dispose();
-    it.grower?.dispose();
-    removedFromScene(it);
-  }
-  items = items.filter((it) => !stray.includes(it));
+  for (const it of stray) sceneRemove(it.no);
 }
 
 /** 畫布的內容只在畫完的那一格讀得到，所以存圖是記一筆、由主迴圈在下一格畫完後抓（captureFrame） */
