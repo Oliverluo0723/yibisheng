@@ -32,7 +32,7 @@ import { analyzeGesture, type Gesture, type GestureSample } from '../../src/stro
 import type { Thumb } from '../../src/ui/panels';
 import { BG_PAPER, BG_SAMPLES, BG_USER } from '../02-brushes/backgrounds';
 import { Atmosphere } from './atmosphere';
-import { defaultPen, defaultState } from './defaults';
+import { applyPerformPreset, defaultPen, defaultState } from './defaults';
 import { updateDeform } from './deform';
 import { Effects, followGain } from './effects';
 import { BG_SOLID, createUI, SPECIES, type State } from './panel';
@@ -864,6 +864,21 @@ const panel = createUI(state, penParams, {
   selectBackground: (c) => void selectBackground(c),
   backgroundThumbs,
   openFile: (f) => void useFile(f),
+});
+
+// ---------- 表演模式 ----------
+// 進全螢幕（表演模式）換上 defaults.ts 的那組設定，退出時還原；介面收起來的部分在 src/ui/fullscreen.ts
+let undoPerform: (() => void) | null = null;
+document.addEventListener('fullscreenchange', () => {
+  const on = Boolean(document.fullscreenElement);
+  if (on === Boolean(undoPerform)) return;
+  if (on) undoPerform = applyPerformPreset(state);
+  else {
+    undoPerform?.();
+    undoPerform = null;
+  }
+  void selectBackground(state.bg.choice);
+  panel.refresh();
 });
 
 // ---------- E / Q 旋轉 ----------

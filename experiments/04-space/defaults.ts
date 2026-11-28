@@ -15,7 +15,7 @@ import { BG_PAPER } from '../02-brushes/backgrounds';
 import type { AtmosphereParams } from './atmosphere';
 import type { DeformParams } from './deform';
 import type { FxParams } from './effects';
-import type { State } from './panel';
+import { BG_SOLID, type State } from './panel';
 import type { FallStyle, LeafStyle, StemStyle } from './plantView';
 
 // ============================== 此種 ==============================
@@ -265,7 +265,7 @@ export const defaultState = (): State => ({
         enabled: true, // 開（關 = 原本：層跟熱度、型不變、音量平）
         dynamics: 1, // 起伏幅度：音量與明暗（0 = 各段一樣大聲、一樣亮）（0–1）
         idleSec: 6, // 停手幾秒收（之後每 2 小節退一段到無聲）（2–30）
-        quick: true, // 快點進高潮：熱度過翻面門檻時，序 2 小節就進推、推一句就進滿（關 = 照完整的路走 20 小節）
+        quick: true, // 快點進高潮：熱度過翻面門檻時，序、起、推各一句就進滿，第 12 小節（關 = 照完整的路走 20 小節）
       },
       lowpassHz: 3500, // 總低通 Hz（1500–6000）
       hitLength: 1, // 重擊長度（倍）（0.5–2）
@@ -327,6 +327,38 @@ export const defaultState = (): State => ({
     nearGap: 2.2, // 追丟前多近才算（手掌）（1–4）
   },
 });
+
+// ============================== 表演模式 ==============================
+
+/**
+ * 按「表演模式」（F）進全螢幕時換上的設定。回傳一個還原用的函式：
+ * 退出時只把這幾項放回進去之前的樣子，表演中另外調的滑桿不會被蓋掉。
+ */
+export function applyPerformPreset(s: State): () => void {
+  const { bg, fx } = s;
+  const was = {
+    bg: bg.choice,
+    deform: fx.deform.enabled,
+    warp: fx.warp.enabled,
+    halftone: fx.halftone.enabled,
+    gray: fx.halftone.gray,
+    vignette: fx.vignette.enabled,
+  };
+  bg.choice = BG_SOLID; // 景：純色
+  fx.deform.enabled = true; // 效：形體置換
+  fx.warp.enabled = true; // 效：畫面置換
+  fx.halftone.enabled = true; // 效：網點（彩色）› 開
+  fx.halftone.gray = true; // 效：網點（彩色）› 變黑白
+  fx.vignette.enabled = true; // 效：暗角
+  return () => {
+    bg.choice = was.bg;
+    fx.deform.enabled = was.deform;
+    fx.warp.enabled = was.warp;
+    fx.halftone.enabled = was.halftone;
+    fx.halftone.gray = was.gray;
+    fx.vignette.enabled = was.vignette;
+  };
+}
 
 // ============================== 筆尖 ==============================
 
