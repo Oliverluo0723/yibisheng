@@ -1,0 +1,656 @@
+import { expect, test } from 'vitest';
+import type { GrowthEvent } from '../../growth/types';
+import type { Gesture } from '../../strokes/gesture';
+import { makeTreeVoice } from '../botanica/treeVoice';
+import type { WitherEvent } from '../engine';
+import { HARP_STEPS, type RitualDeps, RitualEngine } from './engine';
+import { freshRitualParams, type RitualParams } from './params';
+import { PENTA } from './scale';
+import type { MixName, TreeNoteOpts, TreeTimbre } from './types';
+
+/** 每個呼叫記下它落在第幾小節（從 0 數）的第幾格 */
+type At = { bar: number; s: number };
+type Low = At & { at: number; vel: number; lenMul: number };
+type Note = At & { timbre: TreeTimbre } & TreeNoteOpts;
+
+const fake = (seed = 7) => {
+  const calls: string[] = [];
+  const lows: Low[] = [];
+  const backbeats: (At & { at: number })[] = [];
+  const notes: Note[] = [];
+  const gongs: At[] = [];
+  const harps: (At & { index: number })[] = [];
+  const inhales: (At & { beatSec: number })[] = [];
+  const sprinkles: (At & { index: number })[] = [];
+  const breaths: (0 | 1 | 'off')[] = [];
+  const barSecs: number[] = [];
+  const throats: (number | null)[] = [];
+  const cracks: number[] = [];
+  const droneOn: boolean[] = [];
+  const droneBars: number[] = [];
+  const starts: number[] = [];
+  const bpms: [number, number][] = [];
+  const levels = new Map<MixName, number>();
+  const lowpass: number[] = [];
+  const volumes: number[] = [];
+  const tones: number[] = [];
+  let bpm = 0;
+  let time = 0;
+  let ms = 0;
+  let barNo = 0;
+  let cur: At = { bar: -1, s: -1 };
+  let tick: ((time: number, s: number, bar: number) => void) | null = null;
+  const deps: RitualDeps = {
+    hits: {
+      low: (at, vel, lenMul) => lows.push({ ...cur, at, vel, lenMul }),
+      backbeat: (at) => backbeats.push({ ...cur, at }),
+    },
+    drone: {
+      setOn: (on) => droneOn.push(on),
+      bar: () => droneBars.push(cur.bar),
+    },
+    bed: { start: () => calls.push('bed.start') },
+    trees: {
+      note: (timbre, o) => notes.push({ ...cur, timbre, ...o }),
+      setTone: (hz) => tones.push(hz),
+    },
+    extras: {
+      gong: () => gongs.push({ ...cur }),
+      harp: (_at, index) => harps.push({ ...cur, index }),
+      inhale: (_at, beatSec) => inhales.push({ ...cur, beatSec }),
+      crack: () => cracks.push(ms),
+      breath: (_at, phase, barSec) => {
+        breaths.push(phase);
+        barSecs.push(barSec);
+      },
+      throat: (open) => throats.push(open),
+      sprinkle: (_at, index) => sprinkles.push({ ...cur, index }),
+    },
+    clock: {
+      get running() {
+        return bpm > 0;
+      },
+      start: (b) => {
+        starts.push(b);
+        bpm = b;
+      },
+      setBpm: (b, at) => {
+        bpms.push([b, at]);
+        bpm = b;
+      },
+      everySixteenth: (fn) => {
+        tick = fn;
+        return () => {
+          tick = null;
+        };
+      },
+    },
+    output: {
+      start: async () => {
+        calls.push('output.start');
+      },
+      setVolume: (v) => volumes.push(v),
+      setLowpass: (hz) => lowpass.push(hz),
+      setLevel: (name, v) => levels.set(name, v),
+      dispose: () => calls.push('output.dispose'),
+    },
+    now: () => ms,
+    seed,
+  };
+  /** 逐格呼叫拍子回呼 n 小節；時間照當下的 bpm 累加（換速度從下一格起算） */
+  const runBars = (n: number) => {
+    for (let b = 0; b < n; b++, barNo++) {
+      for (let s = 0; s < 16; s++) {
+        cur = { bar: barNo, s };
+        tick?.(time, s, barNo);
+        const step = 60 / (bpm || 100) / 4;
+        time += step;
+        ms += step * 1000;
+      }
+    }
+    cur = { bar: -1, s: -1 };
+  };
+  return {
+    calls,
+    lows,
+    backbeats,
+    notes,
+    gongs,
+    harps,
+    inhales,
+    sprinkles,
+    breaths,
+    barSecs,
+    throats,
+    cracks,
+    droneOn,
+    droneBars,
+    starts,
+    bpms,
+    levels,
+    lowpass,
+    volumes,
+    tones,
+    deps,
+    runBars,
+    advance: (dms: number) => {
+      ms += dms;
+    },
+    get subscribed() {
+      return tick !== null;
+    },
+  };
+};
+
+const gesture = (energy = 0.2): Gesture => ({ durationMs: 1000, energy, pauses: 0, evenness: 1 });
+const info = (id: number, energy?: number) => ({ id, gesture: gesture(energy) });
+const branch = (progress?: number): GrowthEvent => ({
+  kind: 'branch',
+  x: 0.5,
+  y: 0.5,
+  depth: 1,
+  age: 0,
+  progress,
+});
+const wither = (kind: WitherEvent['kind']): WitherEvent => ({ kind, x: 0.5, y: 0.5, depth: 1 });
+const params = (edit: (p: RitualParams) => void = () => {}) => {
+  const p = freshRitualParams();
+  edit(p);
+  return p;
+};
+const perBar = <T extends At>(xs: T[], bars: number) =>
+  [...Array(bars).keys()].map((b) => xs.filter((x) => x.bar === b).length);
+
+const started = async (p = params(), seed?: number) => {
+  const f = fake(seed);
+  const e = new RitualEngine(p, f.deps);
+  await e.start();
+  return { f, e, p };
+};
+
+test('start 只做一次', async () => {
+  const f = fake();
+  const e = new RitualEngine(params(), f.deps);
+  await Promise.all([e.start(), e.start()]);
+  await e.start();
+  expect(f.calls.filter((c) => c === 'bed.start')).toHaveLength(1);
+  expect(f.calls.filter((c) => c === 'output.start')).toHaveLength(1);
+  expect(f.starts).toEqual([100]);
+  expect(f.subscribed).toBe(true);
+});
+
+test('沒畫之前什麼都不響', async () => {
+  const { f, e } = await started();
+  f.runBars(4);
+  expect(f.lows).toEqual([]);
+  expect(f.backbeats).toEqual([]);
+  expect(f.notes).toEqual([]);
+  expect(f.droneOn).toEqual([]);
+  expect(e.layer).toBe(0);
+});
+
+test('第一筆之後進層 1：低鳴打開、每小節第一拍一下重音', async () => {
+  const { f, e } = await started();
+  e.setHeat(0.1);
+  e.onPlantStart(1);
+  f.runBars(2);
+  expect(e.layer).toBe(1);
+  expect(f.droneOn).toEqual([true]);
+  expect(f.droneBars).toEqual([0, 1]);
+  expect(f.lows.map((h) => [h.bar, h.s, h.vel])).toEqual([
+    [0, 0, 1],
+    [1, 0, 1],
+  ]);
+  expect(f.backbeats).toEqual([]);
+});
+
+test('熱度夠就一句一層：層 2 有反拍在第 4、12 格', async () => {
+  const { f, e } = await started();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  f.runBars(6);
+  expect(e.layer).toBe(2);
+  expect(perBar(f.backbeats, 6)).toEqual([0, 0, 0, 0, 2, 2]);
+  expect(f.backbeats.map((b) => b.s)).toEqual([4, 12, 4, 12]);
+  // 時間就是拍子回呼給的那一格的 time
+  const t0 = f.lows.find((h) => h.bar === 4 && h.s === 0)?.at as number;
+  const sixteenth = 60 / e.bpm / 4;
+  expect(f.backbeats[0]?.at).toBeCloseTo(t0 + 4 * sixteenth, 9);
+  expect(f.backbeats[1]?.at).toBeCloseTo(t0 + 12 * sixteenth, 9);
+});
+
+test('滾的層 2 一小節 10 下', async () => {
+  const { f } = await started(
+    params((p) => {
+      p.forceLayer = 2;
+      p.pattern = 'roll';
+    }),
+  );
+  f.runBars(3);
+  expect(perBar(f.lows, 3)).toEqual([10, 10, 10]);
+  expect(f.lows.filter((h) => h.bar === 0).map((h) => h.s)).toEqual([
+    0, 2, 3, 5, 6, 8, 10, 11, 13, 14,
+  ]);
+});
+
+test('第 4 小節是 13 下', async () => {
+  const { f } = await started(
+    params((p) => {
+      p.forceLayer = 2;
+      p.pattern = 'roll';
+    }),
+  );
+  f.runBars(8);
+  expect(perBar(f.lows, 8)).toEqual([10, 10, 10, 13, 10, 10, 10, 13]);
+});
+
+test('型的長度倍率乘上面板的重擊長度', async () => {
+  const { f } = await started(
+    params((p) => {
+      p.pattern = 'sink';
+      p.hitLength = 0.5;
+      p.forceLayer = 2;
+    }),
+  );
+  f.runBars(2);
+  expect(f.lows.length).toBeGreaterThan(0);
+  for (const h of f.lows) expect(h.lenMul).toBeCloseTo(0.9, 9);
+});
+
+test('抽到沉就把速度設成 80', async () => {
+  let sinkSeen = false;
+  let rollSeen = false;
+  for (let seed = 1; seed <= 20; seed++) {
+    const { f, e } = await started(params(), seed);
+    e.onPlantStart(1);
+    f.runBars(2);
+    if (e.pattern === 'sink') {
+      sinkSeen = true;
+      expect(e.bpm).toBe(80);
+      expect(f.bpms).toEqual([[80, 0]]);
+    } else {
+      rollSeen = true;
+      expect(e.bpm).toBe(100);
+      expect(f.bpms).toEqual([]);
+    }
+  }
+  expect([sinkSeen, rollSeen]).toEqual([true, true]);
+});
+
+test('往上換到層 2、層 3 時敲暗鑼，往下不敲', async () => {
+  const { f, e } = await started();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  f.runBars(12);
+  expect(e.layer).toBe(3);
+  expect(f.gongs).toEqual([
+    { bar: 4, s: 0 },
+    { bar: 8, s: 0 },
+  ]);
+  e.setHeat(0);
+  f.runBars(16);
+  expect(e.layer).toBe(0);
+  expect(f.gongs).toHaveLength(2);
+});
+
+test('要換層的那一小節第 12 格吸入', async () => {
+  const { f, e } = await started(
+    params((p) => {
+      p.extras.inhale.enabled = true;
+    }),
+  );
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  f.runBars(13);
+  expect(e.layer).toBe(3);
+  // 換層兩次（1 → 2、2 → 3）；無聲 → 層 1 不算
+  expect(f.inhales.map((x) => [x.bar, x.s])).toEqual([
+    [3, 12],
+    [7, 12],
+  ]);
+  expect(f.inhales[0]?.beatSec).toBeCloseTo(60 / e.bpm, 9);
+});
+
+test('吸入預設關著', async () => {
+  const { f, e } = await started();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  f.runBars(8);
+  expect(f.inhales).toEqual([]);
+});
+
+test('關掉的聲部不呼叫', async () => {
+  const { f, e, p } = await started();
+  p.backbeat.enabled = false;
+  p.extras.gong.enabled = false;
+  e.applyParams();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  f.runBars(12);
+  expect(e.layer).toBe(3);
+  expect(f.backbeats).toEqual([]);
+  expect(f.gongs).toEqual([]);
+  // body、sub、harm 的開關只管音量，不影響呼叫
+  p.body.enabled = false;
+  e.applyParams();
+  const before = f.lows.length;
+  f.runBars(1);
+  expect(f.lows.length).toBeGreaterThan(before);
+  expect(f.levels.get('body')).toBe(0);
+});
+
+test('applyParams 把每一路的音量推到 output', async () => {
+  const { f, e, p } = await started();
+  p.body.volume = 0.4;
+  p.sub.enabled = false;
+  p.trees.toneHz = 2000;
+  e.applyParams();
+  expect(f.levels.get('body')).toBe(0.4);
+  expect(f.levels.get('sub')).toBe(0);
+  expect(f.lowpass.at(-1)).toBe(3500);
+  expect(f.tones.at(-1)).toBe(2000);
+  // 十四路都推到；預設關著的特別聲音是 0
+  expect(f.levels.size).toBe(14);
+  expect(f.levels.get('gong')).toBe(1);
+  expect(f.levels.get('harp')).toBe(0);
+  expect(f.levels.get('sprinkle')).toBe(0);
+});
+
+test('樹聲：種下一株，它的格子上有音，音在五聲裡', async () => {
+  const { f, e } = await started();
+  e.onPlantStart(7, '草', info(1));
+  f.runBars(2);
+  expect(f.notes.length).toBeGreaterThanOrEqual(2);
+  for (const n of f.notes) {
+    expect(n.timbre).toBe('yin');
+    expect(PENTA).toContain(n.midi % 12);
+    expect(n.treeId).toBe(1);
+    // 聲像收窄一半；長度與音量照這株的個性
+    const v = makeTreeVoice(7, gesture());
+    expect(n.pan).toBeCloseTo(v.pan * 0.5, 9);
+    expect([n.durSec, n.gainDb]).toEqual([v.lengthSec, v.gainDb]);
+  }
+  // 每株固定的兩小節動機：同一格隔兩小節同一個音
+  const { f: g, e: e2 } = await started();
+  e2.onPlantStart(7, '草', info(1));
+  g.runBars(4);
+  const at = (bar: number) =>
+    g.notes.filter((n) => n.bar === bar).map((n) => [n.s, n.midi, n.glide, n.vel]);
+  expect(at(2)).toEqual(at(0));
+});
+
+test('面板換音色就用新的音色', async () => {
+  const { f, e, p } = await started();
+  e.onPlantStart(7, '草', info(1));
+  p.trees.timbre = 'bell';
+  f.runBars(1);
+  expect(f.notes.every((n) => n.timbre === 'bell')).toBe(true);
+});
+
+test('所有植物種類都有聲部', async () => {
+  const { f, e } = await started();
+  e.onPlantStart(7, '曼珠沙華', info(1));
+  f.runBars(2);
+  expect(f.notes.length).toBeGreaterThan(0);
+});
+
+test('無聲時活著的樹照樣響', async () => {
+  const { f, e } = await started();
+  e.setHeat(0.1);
+  e.onPlantStart(7, '押花樹', info(1));
+  f.runBars(2);
+  expect(e.layer).toBe(1);
+  e.setHeat(0);
+  f.runBars(3);
+  expect(e.layer).toBe(0);
+  expect(f.droneOn).toEqual([true, false]);
+  const lows = f.lows.length;
+  const notes = f.notes.length;
+  f.runBars(2);
+  expect(f.notes.length).toBeGreaterThan(notes);
+  expect(f.lows.length).toBe(lows);
+});
+
+test('onPlantRemove 之後那株不再響', async () => {
+  const { f, e } = await started();
+  e.onPlantStart(7, '押花樹', info(1));
+  f.runBars(1);
+  expect(f.notes.length).toBeGreaterThan(0);
+  e.onPlantRemove(1);
+  const n = f.notes.length;
+  f.runBars(2);
+  expect(f.notes.length).toBe(n);
+  // 拿掉之後的生長、枯的事件不會讓它復活或丟錯
+  e.onGrowth(branch(1), '押花樹', 1);
+  e.onPlantWither(1, 1);
+  f.runBars(1);
+  expect(f.notes.length).toBe(n);
+});
+
+test('全部拿掉、熱度退了回到無聲', async () => {
+  const { f, e } = await started();
+  e.setHeat(0.9);
+  e.onPlantStart(7, '押花樹', info(1));
+  e.onPlantStart(8, '押花樹', info(2));
+  f.runBars(8);
+  expect(e.layer).toBe(2);
+  e.onPlantRemove(1);
+  e.onPlantRemove(2);
+  e.setHeat(0);
+  f.runBars(16);
+  expect(e.layer).toBe(0);
+  const lows = f.lows.length;
+  const notes = f.notes.length;
+  f.runBars(2);
+  expect([f.lows.length, f.notes.length]).toEqual([lows, notes]);
+});
+
+test('枯到 1 的樹不再響；枯聲開著時響一次 crack', async () => {
+  const { f, e } = await started(
+    params((p) => {
+      p.extras.crack.enabled = true;
+    }),
+  );
+  e.onPlantStart(7, '押花樹', info(1));
+  e.onGrowth(branch(1), '押花樹', 1);
+  e.onPlantWither(1, 0.5);
+  expect(f.cracks).toEqual([]);
+  e.onPlantWither(1, 1);
+  expect(f.cracks).toHaveLength(1);
+  e.onPlantWither(1, 1);
+  expect(f.cracks).toHaveLength(1);
+  f.runBars(2);
+  expect(f.notes).toEqual([]);
+});
+
+test('枯聲關著時枯完不響', async () => {
+  const { f, e } = await started();
+  e.onPlantStart(7, '押花樹', info(1));
+  e.onPlantWither(1, 1);
+  e.onWither(wither('branch'), '押花樹', 1);
+  expect(f.cracks).toEqual([]);
+});
+
+test('枝斷的 crack 至少隔 1.5 秒', async () => {
+  const { f, e } = await started(
+    params((p) => {
+      p.extras.crack.enabled = true;
+    }),
+  );
+  for (let i = 0; i < 3; i++) {
+    e.onWither(wither('branch'));
+    f.advance(500);
+  }
+  expect(f.cracks).toHaveLength(1);
+  f.advance(1000);
+  e.onWither(wither('leaf'));
+  expect(f.cracks).toHaveLength(1);
+  e.onWither(wither('branch'));
+  expect(f.cracks).toHaveLength(2);
+});
+
+test('二十株時同一格最多四個音', async () => {
+  const { f, e } = await started(
+    params((p) => {
+      p.forceLayer = 3;
+    }),
+  );
+  e.setHeat(0.9);
+  for (let id = 1; id <= 20; id++) {
+    e.onPlantStart(id * 31, '押花樹', info(id, 0.05 + (id % 3) * 0.15));
+    e.onGrowth(branch(1), '押花樹', id);
+    f.advance(10);
+  }
+  f.runBars(4);
+  const byAt = new Map<number, number>();
+  for (const n of f.notes) byAt.set(n.at, (byAt.get(n.at) ?? 0) + 1);
+  expect(Math.max(...byAt.values())).toBeLessThanOrEqual(4);
+  expect(Math.max(...byAt.values())).toBeGreaterThan(1);
+});
+
+test('層 3 樹聲不打留白的折', async () => {
+  const count = async (layer: 2 | 3) => {
+    const { f, e } = await started(
+      params((p) => {
+        p.forceLayer = layer;
+      }),
+    );
+    e.setHeat(0.9);
+    // 四株、每株出生亮兩格：同時四株都在，層 3 每小節一定 8 個音
+    for (let id = 1; id <= 4; id++) e.onPlantStart(id * 13, '押花樹', info(id));
+    f.runBars(4);
+    return f.notes.length;
+  };
+  expect(await count(3)).toBe(4 * 2 * 4);
+  expect(await count(2)).toBeLessThan(4 * 2 * 4);
+});
+
+test('口簧只在層 3', async () => {
+  const { f, e, p } = await started(
+    params((p) => {
+      p.extras.harp.enabled = true;
+      p.forceLayer = 2;
+    }),
+  );
+  f.runBars(2);
+  expect(f.harps).toEqual([]);
+  p.forceLayer = 3;
+  e.applyParams();
+  f.runBars(2);
+  expect(f.harps.map((h) => h.index)).toEqual([...HARP_STEPS.keys()]);
+  expect(f.harps.map((h) => (h.bar & 1) * 16 + h.s)).toEqual([...HARP_STEPS]);
+  // 都不在拍點上
+  expect(f.harps.every((h) => h.s % 4 !== 0)).toBe(true);
+});
+
+test('人聲點綴只在層 2 以上', async () => {
+  const { f, e, p } = await started(
+    params((p) => {
+      p.extras.sprinkle.enabled = true;
+      p.forceLayer = 1;
+    }),
+  );
+  f.runBars(2);
+  expect(f.sprinkles).toEqual([]);
+  p.forceLayer = 2;
+  e.applyParams();
+  f.runBars(2);
+  expect(f.sprinkles.map((x) => (x.bar & 1) * 16 + x.s)).toEqual([6, 22]);
+  p.forceLayer = 3;
+  e.applyParams();
+  f.runBars(2);
+  expect(f.sprinkles.slice(2).map((x) => (x.bar & 1) * 16 + x.s)).toEqual([2, 6, 14, 22, 26]);
+});
+
+test('喉音：penMove 張開、penUp 收掉、250 ms 沒動自己收', async () => {
+  const { f, e, p } = await started();
+  e.penMove(0.5);
+  e.penMove(3);
+  e.penMove(Number.NaN);
+  e.penUp();
+  expect(f.throats).toEqual([0.5, 1, 0, null]);
+  e.penUp();
+  expect(f.throats).toHaveLength(4);
+  e.penMove(0.3);
+  f.runBars(1); // 一小節 2.4 秒，早就超過 250 ms
+  expect(f.throats.slice(4)).toEqual([0.3, null]);
+  p.extras.throat.enabled = false;
+  e.applyParams();
+  e.penMove(0.5);
+  expect(f.throats.slice(6)).toEqual([]);
+});
+
+test('喉音開著時關掉開關就收掉', async () => {
+  const { f, e, p } = await started();
+  e.penMove(0.5);
+  p.extras.throat.enabled = false;
+  e.applyParams();
+  expect(f.throats).toEqual([0.5, null]);
+});
+
+test('呼吸：層 1 以上每小節一次，奇偶小節輪流 0、1；回到無聲時 off', async () => {
+  const { f, e } = await started(
+    params((p) => {
+      p.pattern = 'roll';
+    }),
+  );
+  f.runBars(2);
+  expect(f.breaths).toEqual([]);
+  e.setHeat(0.1);
+  e.onPlantStart(1);
+  f.runBars(2);
+  e.setHeat(0);
+  f.runBars(3);
+  expect(e.layer).toBe(0);
+  expect(f.breaths).toEqual([0, 1, 0, 1, 'off']);
+  expect(f.barSecs[0]).toBeCloseTo(2.4, 9);
+  f.runBars(2);
+  expect(f.breaths).toHaveLength(5);
+});
+
+test('靜音與音量', async () => {
+  const { f, e } = await started();
+  e.setVolume(0.5);
+  expect(f.volumes.at(-1)).toBe(0.5);
+  e.setMuted(true);
+  expect(f.volumes.at(-1)).toBe(0);
+  e.setVolume(0.3);
+  expect(f.volumes.at(-1)).toBe(0);
+  e.setMuted(false);
+  expect(f.volumes.at(-1)).toBe(0.3);
+});
+
+test('熱度沒給就用自己的', () => {
+  const f = fake();
+  const e = new RitualEngine(params(), f.deps);
+  expect(e.heat()).toBe(0);
+  for (let i = 0; i < 6; i++) e.onPlantStart(i);
+  expect(e.heat()).toBeGreaterThan(0.5);
+  e.setHeat(0.1);
+  expect(e.heat()).toBe(0.1);
+  e.setHeat(null);
+  expect(e.heat()).toBeGreaterThan(0.5);
+});
+
+test('熱度是 NaN、負數或大於 1 不丟錯，照樣升降', async () => {
+  const { f, e } = await started();
+  e.setHeat(Number.NaN);
+  expect(e.heat()).toBe(0);
+  e.setHeat(7);
+  expect(e.heat()).toBe(1);
+  e.onPlantStart(1);
+  f.runBars(9);
+  expect(e.layer).toBe(3);
+  e.setHeat(-3);
+  f.runBars(12);
+  expect(e.layer).toBe(0);
+});
+
+test('dispose 取消拍子、收掉喉音、關掉輸出', async () => {
+  const { f, e } = await started();
+  e.penMove(0.4);
+  e.dispose();
+  expect(f.subscribed).toBe(false);
+  expect(f.throats.at(-1)).toBe(null);
+  expect(f.calls).toContain('output.dispose');
+});
