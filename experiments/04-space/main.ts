@@ -26,6 +26,7 @@ import { orbitOffset } from '../../src/render/orbit';
 import {
   canCapture,
   capturePixelRatio,
+  formatElapsed,
   mergeStreams,
   pickFormat,
   VideoCapture,
@@ -44,10 +45,18 @@ import { applyPerformPreset, defaultPen, defaultState } from './defaults';
 import { updateDeform } from './deform';
 import { Effects, followGain } from './effects';
 import { BG_SOLID, createUI, SPECIES, type State } from './panel';
-import { PerformanceRecorder, type StrokeStart } from './performance';
+import {
+  type PerfData,
+  type PerfEvent,
+  type PerformanceFile,
+  PerformanceRecorder,
+  parsePerformance,
+  type SettingsSnapshot,
+  type StrokeStart,
+} from './performance';
 import { type LeafTex, makeLeafTextures, PlantView } from './plantView';
 import { recordStatus, recordToggle, sameView, takesRecordKey, type ViewSize } from './recordUi';
-import { groupsOf } from './replay';
+import { applyGroups, cameraAt, groupsOf, Takeover, Timeline } from './replay';
 import { heatLabel, soundKind, witherLeadMs } from './soundMode';
 import { SoundProbe } from './soundProbe';
 import { GrassView, type Grower, LILY_RED, LilacView, LilyView, StockView } from './species';
@@ -138,13 +147,15 @@ const backdrops = new Map<string, Backdrop>();
  * 也不受聲音開關影響。放開一筆、長出一枝、一片葉都加一點；停手後以半衰期退。
  */
 const heat = new Heat({ halfLifeMs: state.arc.halfLifeMs });
-/** 枯的時鐘：停手夠久、熱度夠低才走；每株從出生算，掉了的不回來 */
-const witherClock = new WitherClock();
+/** 枯的時鐘：停手夠久、熱度夠低才走；每株從出生算，掉了的不回來。重播開始時換一個新的（見 wipeScene） */
+let witherClock = new WitherClock();
 // 除錯：在 console 看熱度、乾燥時鐘、現在的聲音引擎（window.__exp04.sound.kind / .engine）
 Object.assign(window as unknown as Record<string, unknown>, {
   __exp04: {
     heat,
-    witherClock,
+    get witherClock() {
+      return witherClock;
+    },
     probe,
     basic,
     get sound() {
@@ -358,8 +369,35 @@ type Item = {
 };
 let items: Item[] = [];
 
+/** 正在重播的這一場（見「重播」那一段）；沒在重播是 null */
+type Replay = {
+  timeline: Timeline;
+  data: PerfData;
+  startAt: number;
+  takeover: Takeover;
+  mp4: boolean;
+};
+let replay: Replay | null = null;
+/** startReplay 正在等聲音、葉子、錄影起來（還沒開始播）：這段時間也不收畫、復原、清空 */
+let replayStarting = false;
+/** 重播中（或正要開始）：畫、轉鏡頭、復原、清空、全枯、換種類都不理 */
+const replayBusy = () => replay !== null || replayStarting;
+/** 狀態列的提示要留著幾秒，重播的計時先不蓋掉它（performance.now） */
+let replayNoteUntil = 0;
+function replayNote(msg: string) {
+  status(msg);
+  replayNoteUntil = performance.now() + 4000;
+}
+/** 重播中擋下一個動作時呼叫：回 true＝擋下了（狀態列說明） */
+function blockedInReplay(): boolean {
+  if (!replayBusy()) return false;
+  replayNote('重播中不能畫、復原、清空、全枯（先停止重播）');
+  return true;
+}
+
 status('葉片素材載入中…');
-loadAllLeaves()
+/** 葉子貼圖載完（或載入失敗）時 resolve：重播、打開檔案要等它，失敗也放行（狀態列已經說了） */
+const leavesReady: Promise<void> = loadAllLeaves()
   .then((sprites) => {
     leafTex = makeLeafTextures(sprites);
     status('');
@@ -513,8 +551,9 @@ function sceneFinish(
   engine().onPlantStart?.(seed, item.voice, info);
 }
 
-/** 下筆（滑鼠左鍵或左手捏）：x、y 是螢幕像素 */
+/** 下筆（滑鼠左鍵或左手捏）：x、y 是螢幕像素；重播中不畫（回 false） */
 function beginDraw(x: number, y: number, byHand = false): boolean {
+  if (blockedInReplay()) return false;
   void startAudio();
   finishDrawing();
   mouseX = x;
@@ -611,6 +650,7 @@ const hand = new HandControls({
   grabGain: { x: -GRAB_YAW, y: GRAB_PITCH },
   // 1–4 → 前四種；六 → 第五種（丁香）
   number: (n) => {
+    if (replayBusy()) return;
     const kind = n === 6 ? 4 : n - 1;
     if (kind >= 0 && kind < SPECIES.length && state.species.kind !== kind) {
       state.species.kind = kind;
@@ -620,6 +660,7 @@ const hand = new HandControls({
   },
   // 拍手＝一拍枯園；這一下連帶的轉動 HandControls 已經轉回去了，筆在這裡收（枯下去本身就是回應，不另外顯示）
   clap: (since) => {
+    if (replayBusy()) return;
     cancelHandStrokes(since);
     witherAll();
   },
@@ -759,10 +800,15 @@ function backgroundThumbs(): Thumb[] {
 }
 
 window.addEventListener('dragover', (ev) => ev.preventDefault());
+/** 拖進來的是演出檔（.json）：看副檔名或 type */
+const isPerformanceFile = (f: File) =>
+  f.name.toLowerCase().endsWith('.json') || f.type === 'application/json';
 window.addEventListener('drop', (ev) => {
   ev.preventDefault();
   const file = ev.dataTransfer?.files[0];
-  if (file) void useFile(file);
+  if (!file) return;
+  if (isPerformanceFile(file)) void openPerformance(file);
+  else void useFile(file);
 });
 
 // ---------- 動作 ----------
@@ -1050,6 +1096,284 @@ function savePerformance(): void {
   status(`已存檔：${name}`);
 }
 
+// ---------- 演出：重播、重播並錄成 mp4、打開檔案 ----------
+// 設計：docs/superpowers/specs/2026-11-28-exp04-replay-design.md §4.4–§4.6
+
+/** 面板的設定變了（面板、重播套記錄都走這裡）：先換引擎（換的那一段是同步做完的），再把設定推下去 */
+function onSettingsChanged(): void {
+  void syncEngine();
+  syncSound();
+  applyLook();
+  renderHud();
+  heat.halfLifeMs = state.arc.halfLifeMs;
+  heatShown = -1;
+}
+
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * 重播開始前：畫面清空，像剛開頁面（不是「清空」：這一場的記錄不動）。
+ * 熱度、乾燥時鐘歸零；Tone 引擎整個換一個新的（ritual 的段落從頭）。
+ * 引擎正在起（start 還沒好）時不動它：start 到一半 dispose 會留下看不見的引擎，而它也還沒走過任何段落。
+ */
+function wipeScene(): void {
+  finishDrawing();
+  drawPointer = null;
+  grid.clear();
+  for (const it of items) {
+    it.view.dispose();
+    it.grower?.dispose();
+    removedFromScene(it);
+  }
+  items = [];
+  strokes.clear();
+  const now = performance.now();
+  heat.reset(now);
+  heatShown = -1;
+  dryShown = -1;
+  witherClock = new WitherClock();
+  if (!switching) {
+    tone?.engine.dispose();
+    tone = null;
+    void syncEngine();
+  }
+}
+
+/** 主迴圈每格對 state 做的兩件同步（門檻跟著畫面）；套完記錄先做，接管的比對才不會把它當成看的人改的 */
+function syncThresholds(): void {
+  state.sound.ritual.layers.l3 = state.arc.threshold;
+  state.sound.botanica.arc.threshold = state.arc.threshold;
+}
+
+/**
+ * 把一組設定寫進 state 並生效：紙色、引擎與畫面、面板、背景。
+ * 記錄要的是使用者自己拖進來的背景、這次又沒有：用紙，狀態列說明。
+ */
+function applySettings(groups: Partial<SettingsSnapshot>): void {
+  if (Object.keys(groups).length === 0) return;
+  const bgBefore = state.bg.choice;
+  const pal = applyGroups(state, groups);
+  // 紙色是 PALETTES 的索引；檔案裡不是整數就不換
+  if (pal !== null && Number.isInteger(pal) && PALETTES[pal]) ui.palette = pal;
+  syncThresholds();
+  onSettingsChanged();
+  if (state.bg.choice === BG_USER && !backdrops.has(BG_USER)) {
+    void selectBackground(BG_PAPER);
+    replayNote('這一場用了自己的背景，要的話先把那個檔拖進來再重播');
+  } else if (state.bg.choice !== bgBefore) void selectBackground(state.bg.choice);
+  panel.refresh();
+}
+
+/** 只取 snap 裡 keys 有的那幾類 */
+function pick(snap: SettingsSnapshot, keys: Partial<SettingsSnapshot>): Partial<SettingsSnapshot> {
+  const out: Partial<SettingsSnapshot> = {};
+  for (const g of Object.keys(keys) as (keyof SettingsSnapshot)[]) out[g] = snap[g];
+  return out;
+}
+
+/**
+ * 記錄裡的「設定變了」：看的人接管了的類不套（「照原本，碰了就換你」）。
+ * 套之前先比一次：看的人剛改、250 ms 的比對還沒看到的，也不會被記錄蓋掉。
+ * 「上次套上去的」記的是套完之後 state 真的長什麼樣（背景退回紙時是紙），之後才不會被誤當成接管。
+ */
+function applyRecordedSettings(r: Replay, groups: Partial<SettingsSnapshot>): void {
+  r.takeover.check(groupsOf(state, ui.palette));
+  const g = r.takeover.filter(groups);
+  if (Object.keys(g).length === 0) return;
+  applySettings(g);
+  r.takeover.applied(pick(groupsOf(state, ui.palette), g));
+}
+
+/** 重播的一個事件照 type 交給「對場景做的事」 */
+function playEvent(r: Replay, e: PerfEvent): void {
+  switch (e.type) {
+    case 'down':
+      sceneBegin(e.s);
+      break;
+    case 'seg':
+      sceneSegment(e.no, e.a, e.b, e.r, e.main);
+      break;
+    case 'speed':
+      sceneSpeed(e.no, e.v);
+      break;
+    case 'lift':
+      sceneLift(e.no);
+      break;
+    case 'finish':
+      sceneFinish(e.no, { seed: e.seed, heat: e.heat, grow: e.grow, normal: e.normal });
+      break;
+    case 'remove':
+      sceneRemove(e.no);
+      break;
+    case 'witherAll':
+      sceneWitherAll();
+      break;
+    case 'settings':
+      applyRecordedSettings(r, e.groups);
+      break;
+  }
+}
+
+/**
+ * 重播（mp4：一起錄成影片）。會早退的檢查都在 recorder.beginReplay 之前，
+ * 早退時記錄器和鏡頭都還是原本的樣子。
+ */
+async function startReplay(mp4: boolean): Promise<void> {
+  if (recorder.strokeCount === 0) {
+    status('這一場還沒有任何一筆');
+    return;
+  }
+  if (replayBusy()) return;
+  if (mp4 && (capture.recording || recordRatio !== null || recBusy)) {
+    status('正在錄影：先停掉錄影（V）再重播並錄成 mp4');
+    return;
+  }
+  replayStarting = true;
+  try {
+    finishDrawing();
+    // 聲音：還沒起過的話這一下把它起起來。瀏覽器還不讓出聲（例如剛開頁面就拖檔進來）時 resume 會一直等，
+    // 所以最多等幾秒，重播先無聲開始，之後一點畫面聲音就會起來
+    await Promise.race([startAudio(), wait(3000)]);
+    await leavesReady;
+    // 引擎正在換（start 還沒好）：等它好，wipeScene 才能整個換新的
+    for (let i = 0; switching && i < 60; i++) await wait(50);
+    if (mp4) {
+      await startRecord();
+      if (!capture.recording) {
+        status('錄影開不起來，重播沒有開始');
+        return;
+      }
+    }
+    // 等的時候還在收尾的那一筆（不會有新的：上面擋著）
+    finishDrawing();
+    const data = recorder.beginReplay();
+    wipeScene();
+    const takeover = new Takeover();
+    applySettings(data.initial);
+    takeover.start(groupsOf(state, ui.palette));
+    replay = {
+      timeline: new Timeline(data.events),
+      data,
+      startAt: performance.now(),
+      takeover,
+      mp4,
+    };
+    replayShownSec = -1;
+    controls.enabled = false;
+    panel.setReplaying(true);
+  } finally {
+    replayStarting = false;
+  }
+}
+
+/** 上次狀態列顯示的重播秒數（變了才更新） */
+let replayShownSec = -1;
+
+/** 重播的鏡頭照記錄走（不呼叫 controls.update：阻尼會把鏡頭拉走） */
+function replayCamera(r: Replay, t: number): void {
+  const c = cameraAt(r.data.camera, t);
+  if (!c) return;
+  camera.position.set(c.p.x, c.p.y, c.p.z);
+  controls.target.set(c.target.x, c.target.y, c.target.z);
+  camera.lookAt(controls.target);
+}
+
+/** 主迴圈每格（stepDrawing 之前）：到時間的事件交給場景、鏡頭照記錄、狀態列計時、播完就停 */
+function stepReplay(now: number): void {
+  const r = replay;
+  if (!r) return;
+  const t = now - r.startAt;
+  if (now - lastSettingsCheck >= 250) {
+    lastSettingsCheck = now;
+    r.takeover.check(groupsOf(state, ui.palette));
+  }
+  // 鏡頭先到位：這一格下筆的網格大小照這一刻的遠近
+  replayCamera(r, t);
+  for (const e of r.timeline.due(t)) playEvent(r, e);
+  const sec = Math.floor(t / 1000);
+  if (sec !== replayShownSec && now >= replayNoteUntil) {
+    replayShownSec = sec;
+    status(`重播中 ${formatElapsed(t)} / ${formatElapsed(r.data.durationMs)}`);
+  }
+  if (t >= r.data.durationMs) stopReplay(true);
+}
+
+/**
+ * 停止重播（finished：播完了）。畫面停在那個時間點；記錄先不動（holdAt），
+ * 第一個新動作進來時才截到這裡、從這裡接著記。正畫到一半的重播筆照記錄收完並長出來。
+ */
+function stopReplay(finished: boolean): void {
+  const r = replay;
+  if (!r) return;
+  const T = finished
+    ? r.data.durationMs
+    : Math.min(r.data.durationMs, performance.now() - r.startAt);
+  // 上一格到現在之間到時間的事件也做掉：畫面和截到 T 的記錄才對得上
+  for (const e of r.timeline.due(T)) playEvent(r, e);
+  replayCamera(r, T);
+  const keep: number[] = [];
+  for (const it of items.filter((x) => x.open)) {
+    for (const e of r.timeline.takeStroke(it.no)) playEvent(r, e);
+    keep.push(it.no);
+  }
+  recorder.holdAt(T, keep, groupsOf(state, ui.palette));
+  controls.enabled = true;
+  replay = null;
+  replayNoteUntil = 0;
+  panel.setReplaying(false);
+  status(
+    finished
+      ? '重播完了，接著畫就從這裡接下去'
+      : `重播停在 ${formatElapsed(T)}，接著畫就從這裡接下去`,
+  );
+  // 重播並錄成 mp4：一起停錄、存檔（錄影途中已經自己停了的就不再停）
+  if (r.mp4 && (capture.recording || recordRatio !== null)) void stopRecord();
+}
+
+/**
+ * 打開演出檔：讀檔、驗證；正在重播就先停；這一場有筆又還沒存就先問；然後載入、直接開始重播。
+ * 載入（recorder.load）之前把會早退的都先做完，載入之後馬上同步進 startReplay，不會停在「載入了卻沒播」。
+ */
+async function openPerformance(file: File): Promise<void> {
+  // 從點選、拖放這一下開始起聲音（之後的 await 會讓瀏覽器不認這是使用者的動作）
+  void startAudio();
+  let parsed: PerformanceFile;
+  try {
+    const text = await file.text();
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new Error('這個檔打不開：不是 JSON');
+    }
+    parsed = parsePerformance(json);
+  } catch (err) {
+    status(err instanceof Error ? err.message : String(err));
+    return;
+  }
+  if (!parsed.events.some((e) => e.type === 'down')) {
+    status('這個檔裡沒有任何一筆');
+    return;
+  }
+  if (replay) stopReplay(false);
+  if (recorder.dirty && recorder.strokeCount > 0) {
+    const answer = await panel.askUnsaved();
+    if (answer === 'cancel') {
+      status('沒有打開');
+      return;
+    }
+    if (answer === 'save') savePerformance();
+  }
+  // 問的時候又按了重播
+  if (replay) stopReplay(false);
+  if (replayStarting) {
+    status('重播正在準備，等它開始後再打開');
+    return;
+  }
+  recorder.load(parsed);
+  await startReplay(false);
+}
+
 /** 每一格：按鈕上的秒數；錄影自己出錯停掉了就收尾、存下前面的部分 */
 function stepRecord() {
   if (capture.recording) {
@@ -1129,31 +1453,29 @@ const panel = createUI(state, penParams, {
     if (i >= 0) ui.color = i;
     renderHud();
   },
-  onChange: () => {
-    // 先換引擎（換的那一段是同步做完的），再把設定推下去
-    void syncEngine();
-    syncSound();
-    applyLook();
-    renderHud();
-    heat.halfLifeMs = state.arc.halfLifeMs;
-    heatShown = -1;
+  onChange: onSettingsChanged,
+  // 復原、清空、全枯：重播中不做（跟 Z、C、K 一樣）
+  undo: () => {
+    if (!blockedInReplay()) undo();
   },
-  undo,
   save,
-  clear,
-  witherAll: () => void witherAll(),
+  clear: () => {
+    if (!blockedInReplay()) clear();
+  },
+  witherAll: () => {
+    if (!blockedInReplay()) witherAll();
+  },
   resetView,
   selectBackground: (c) => void selectBackground(c),
   backgroundThumbs,
   openFile: (f) => void useFile(f),
   record: canCapture() ? toggleRecord : null,
-  // 重播、重播並錄成 mp4、打開檔案、停止：之後再接上
   replayMenu: {
-    replay: () => status('還沒做好'),
-    replayMp4: () => status('還沒做好'),
+    replay: () => void startReplay(false),
+    replayMp4: () => void startReplay(true),
     save: savePerformance,
-    open: () => status('還沒做好'),
-    stop: () => status('還沒做好'),
+    open: (f) => void openPerformance(f),
+    stop: () => stopReplay(false),
   },
 });
 
@@ -1193,6 +1515,8 @@ window.addEventListener('blur', () => orbitKeys.clear());
  * 植物順時針轉 = 鏡頭繞注視點逆時針走（右手定則下繞 +Y 正方向轉）。
  */
 function stepOrbit(dtMs: number, now: number) {
+  // 重播中鏡頭照記錄走
+  if (replayBusy()) return;
   const dir = (orbitKeys.has('e') ? 1 : 0) - (orbitKeys.has('q') ? 1 : 0);
   if (dir === 0) return;
   orbitBy(THREE.MathUtils.degToRad(ORBIT_DEG_PER_SEC) * (dtMs / 1000) * dir, 0);
@@ -1206,6 +1530,7 @@ const PITCH_MARGIN = THREE.MathUtils.degToRad(12);
  * 鏡頭繞注視點轉：yaw > 0 = 從上往下看植物順時針轉；pitch > 0 = 鏡頭往上（從上面看下來）。
  */
 function orbitBy(yaw: number, pitch: number) {
+  if (replayBusy()) return;
   const o = camera.position.clone().sub(controls.target);
   const next = orbitOffset({ x: o.x, y: o.y, z: o.z }, yaw, pitch, PITCH_MARGIN);
   camera.position.set(
@@ -1220,6 +1545,9 @@ window.addEventListener('keydown', (ev) => {
   if (ev.key.toLowerCase() === 'e' || ev.key.toLowerCase() === 'q') return;
   const k = ev.key.toLowerCase();
   const n = Number.parseInt(k, 10);
+  // 重播中：Z、C、K、數字鍵不做事（P、B 照常：那是接管）
+  if ((k === 'z' || k === 'c' || k === 'k' || (n >= 1 && n <= SPECIES.length)) && blockedInReplay())
+    return;
   if (n >= 1 && n <= SPECIES.length) state.species.kind = n - 1;
   else if (k === 'p') {
     ui.palette = (ui.palette + 1) % PALETTES.length;
@@ -1268,6 +1596,7 @@ renderer.setAnimationLoop((now: number) => {
   prev = now;
   stepHand(now, dt);
   stepOrbit(dt, now);
+  stepReplay(now);
   stepDrawing();
   // 舊的聲音引擎吃 0..1 的畫面座標；用 x、y 大略換算
   const screen01 = (at: V3) => ({
@@ -1354,14 +1683,17 @@ renderer.setAnimationLoop((now: number) => {
     if (it.wasAlive && !alive && state.sound.enabled) engine().onPlantDone?.();
     it.wasAlive = alive;
   }
-  // 畫畫時、剛轉過鏡頭的 3 秒內不自轉
-  controls.autoRotate = state.view.autoRotate && !drawing && now - lastInteract > 3000;
-  controls.update();
-  // 記下這一格的鏡頭（更新完之後），設定每 250 ms 對一次
-  recorder.camera(camera.position, controls.target);
-  if (now - lastSettingsCheck >= 250) {
-    lastSettingsCheck = now;
-    recorder.settings(groupsOf(state, ui.palette));
+  // 重播中鏡頭照記錄走（stepReplay）：不自轉、不 update（阻尼會把鏡頭拉走），也不記；設定的比對交給接管
+  if (!replay) {
+    // 畫畫時、剛轉過鏡頭的 3 秒內不自轉
+    controls.autoRotate = state.view.autoRotate && !drawing && now - lastInteract > 3000;
+    controls.update();
+    // 記下這一格的鏡頭（更新完之後），設定每 250 ms 對一次
+    recorder.camera(camera.position, controls.target);
+    if (now - lastSettingsCheck >= 250) {
+      lastSettingsCheck = now;
+      recorder.settings(groupsOf(state, ui.palette));
+    }
   }
   renderHeat(heat.value(now), dry, soundStage());
   atmosphere.update(now, camera, renderer.domElement.height);

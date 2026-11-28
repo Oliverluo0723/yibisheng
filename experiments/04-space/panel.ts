@@ -139,12 +139,12 @@ export type Actions = {
   toggleHand(): void;
   /** 開始／停止錄影；null＝這個瀏覽器不能錄，不放按鈕 */
   record: (() => void) | null;
-  /** 重播選單：重播、重播並錄成 mp4、存成檔案、打開檔案、停止重播；null＝不放按鈕 */
+  /** 重播選單：重播、重播並錄成 mp4、存成檔案、打開檔案（選好的 .json）、停止重播；null＝不放按鈕 */
   replayMenu: {
     replay(): void;
     replayMp4(): void;
     save(): void;
-    open(): void;
+    open(file: File): void;
     stop(): void;
   } | null;
 };
@@ -697,13 +697,35 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   replayPop.style.flexDirection = 'column';
   replayPop.style.gap = '6px';
   if (replayBtn && menu) {
-    for (const [label, fn] of [
-      ['重播', menu.replay],
-      ['重播並錄成 mp4', menu.replayMp4],
-      ['存成檔案', menu.save],
-      ['打開檔案', menu.open],
+    // 打開檔案：只收演出檔（.json）
+    const perfInput = el('input');
+    perfInput.type = 'file';
+    perfInput.accept = '.json,application/json';
+    perfInput.style.display = 'none';
+    document.body.append(perfInput);
+    perfInput.addEventListener('change', () => {
+      const file = perfInput.files?.[0];
+      if (file) menu.open(file);
+      perfInput.value = '';
+    });
+    for (const [label, title, fn] of [
+      ['重播', '從頭播這一場：畫面先清空，這一場的記錄不動；重播中不能畫、不能轉鏡頭', menu.replay],
+      [
+        '重播並錄成 mp4',
+        '重播時一起錄成 mp4，播完自動存檔；中途停止重播也一起停錄。' +
+          '分頁切到背景時畫面會凍住；電腦跟不上時影片會掉格；' +
+          '錄的途中改視窗大小會先存檔，但重播照常播完',
+        menu.replayMp4,
+      ],
+      ['存成檔案', '把這一場存成 .json 檔，之後可以打開來重播', menu.save],
+      [
+        '打開檔案',
+        '打開存過的演出檔並重播；也可以把 .json 拖進畫面；自己拖進來的背景不在檔案裡',
+        () => perfInput.click(),
+      ],
     ] as const) {
       const b = el('button', 'ui-dock-btn ui-action', label);
+      b.title = title;
       b.style.width = '100%';
       b.onclick = () => {
         replayPop.hidden = true;
@@ -883,6 +905,51 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   });
   window.addEventListener('resize', () => panel.clamp());
 
+  // ---------- 打開檔案前問一聲：這一場還沒存 ----------
+  /** 現在開著的那一個問句：再問一次時，舊的當「取消」收掉 */
+  let asking: ((v: 'save' | 'discard' | 'cancel') => void) | null = null;
+  function askUnsaved(): Promise<'save' | 'discard' | 'cancel'> {
+    asking?.('cancel');
+    return new Promise((resolve) => {
+      const box = el('div', 'ui-pop');
+      box.setAttribute('role', 'dialog');
+      Object.assign(box.style, {
+        left: '50%',
+        top: '50%',
+        transform: 'translate(-50%, -50%)',
+        width: 'auto',
+        zIndex: '30',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px',
+        // 藏介面（H、表演模式）時 .ui-pop 會透明：這個要看得到、按得到
+        opacity: '1',
+        pointerEvents: 'auto',
+      });
+      box.append(el('div', 'ui-sub', '現在這一場還沒存，要先存嗎？'));
+      const row = el('div');
+      Object.assign(row.style, { display: 'flex', gap: '7px' });
+      const done = (v: 'save' | 'discard' | 'cancel') => {
+        if (asking !== done) return;
+        asking = null;
+        box.remove();
+        resolve(v);
+      };
+      for (const [label, v] of [
+        ['先存檔', 'save'],
+        ['不存，直接打開', 'discard'],
+        ['取消', 'cancel'],
+      ] as const) {
+        const b = el('button', 'ui-dock-btn ui-action', label);
+        b.onclick = () => done(v);
+        row.append(b);
+      }
+      box.append(row);
+      asking = done;
+      document.body.append(box);
+    });
+  }
+
   render();
   renderBar();
 
@@ -913,6 +980,8 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       replayBtn.classList.toggle('on', on);
       if (on) replayPop.hidden = true;
     },
+    /** 頁面內的小對話框（先存檔／不存，直接打開／取消）：按了就關、resolve 那一個 */
+    askUnsaved,
     /** 每一格：更新「效」分頁上的聲音量表（不在那一頁時沒事做） */
     levels(l: SoundLevels) {
       for (const m of meter) m.fill.style.width = `${(l[m.key] * 100).toFixed(0)}%`;
