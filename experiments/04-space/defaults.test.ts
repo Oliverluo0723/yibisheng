@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { defaultRitualParams } from '../../src/sound/ritual/params';
-import { defaultState } from './defaults';
+import { applyPerformPreset, defaultState } from './defaults';
 
 test('「暗」的預設＝ritual 的預設，只有人聲點綴改成開', () => {
   const r = defaultState().sound.ritual;
@@ -16,4 +16,13 @@ test('Botanica 沒有鼓了', () => {
 
 test('錄影的預設：長邊 1920、12 Mbps', () => {
   expect(defaultState().record).toEqual({ maxLong: 1920, mbps: 12 });
+});
+
+test('表演模式：殘影預設打開，退出時還原', () => {
+  const s = defaultState();
+  const before = s.fx.trail.enabled;
+  const undo = applyPerformPreset(s);
+  expect(s.fx.trail.enabled).toBe(true);
+  undo();
+  expect(s.fx.trail.enabled).toBe(before);
 });

@@ -348,6 +348,7 @@ export function applyPerformPreset(s: State): () => void {
     halftone: fx.halftone.enabled,
     gray: fx.halftone.gray,
     vignette: fx.vignette.enabled,
+    trail: fx.trail.enabled,
   };
   bg.choice = BG_SOLID; // 景：純色
   fx.deform.enabled = true; // 效：形體置換
@@ -355,6 +356,7 @@ export function applyPerformPreset(s: State): () => void {
   fx.halftone.enabled = true; // 效：網點（彩色）› 開
   fx.halftone.gray = true; // 效：網點（彩色）› 變黑白
   fx.vignette.enabled = true; // 效：暗角
+  fx.trail.enabled = true; // 效：殘影
   return () => {
     bg.choice = was.bg;
     fx.deform.enabled = was.deform;
@@ -362,6 +364,7 @@ export function applyPerformPreset(s: State): () => void {
     fx.halftone.enabled = was.halftone;
     fx.halftone.gray = was.gray;
     fx.vignette.enabled = was.vignette;
+    fx.trail.enabled = was.trail;
   };
 }
 

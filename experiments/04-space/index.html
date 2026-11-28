@@ -122,6 +122,12 @@
       }
       /* 全螢幕收介面時網格留著，它旁邊的小字也留著（H 藏介面時照樣一起藏） */
       body.hide-hud.fullscreen .grid-tag { opacity: 1; }
+      /* 表演模式：左上那排只留存圖和錄影（平常淡、滑鼠移過去或錄影中變清楚）；H 叫回介面時照舊全部出來 */
+      body.hide-hud.fullscreen .ui-top { opacity: 1; pointer-events: auto; }
+      body.hide-hud.fullscreen .ui-top > :not(.perform-keep) { display: none; }
+      body.hide-hud.fullscreen .ui-top > .perform-keep { opacity: 0.45; transition: opacity 0.2s; }
+      body.hide-hud.fullscreen .ui-top > .perform-keep:hover,
+      body.hide-hud.fullscreen .ui-top > .perform-keep.on { opacity: 1; }
       /* 手勢的游標與鏡像小畫面：樣式在 src/input/handControls.ts */
       /* 錄影中的小紅點：網頁元素，不會進影片；不掛 hud，表演模式（介面收起來）裡也看得到 */
       #rec-dot {

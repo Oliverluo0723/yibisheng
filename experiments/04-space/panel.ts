@@ -683,6 +683,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   const record = actions.record;
   const recordBtn = record ? el('button', 'ui-dock-btn ui-action', '錄影') : null;
   if (recordBtn && record) {
+    recordBtn.classList.add('perform-keep');
     recordBtn.title = RECORD_TITLE;
     recordBtn.onclick = () => record();
   }
@@ -765,6 +766,8 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     const b = el('button', 'ui-dock-btn ui-action', label);
     b.title = key;
     b.onclick = () => fn();
+    // 表演模式（介面全收）裡留下存圖和錄影兩顆（樣式在 index.html）
+    if (label === '存圖') b.classList.add('perform-keep');
     top.append(b);
     if (label === '存圖') {
       if (recordBtn) top.append(recordBtn);
