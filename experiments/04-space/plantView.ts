@@ -11,6 +11,7 @@ import {
   scale,
   type V3,
 } from '../../src/growth/branching3d';
+import { DEFORM_DEPTH, deformable } from './deform';
 
 export type LeafStyle = {
   /** 葉長（世界單位） */
@@ -66,7 +67,7 @@ export function makeLeafTextures(sprites: LeafSprite[]): LeafTex[] {
 }
 
 const UNIT_CYLINDER = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0);
-const STEM_MATERIAL = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0 });
+const STEM_MATERIAL = deformable(new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0 }));
 const Y = new THREE.Vector3(0, 1, 0);
 
 // ---------- 枯（草稿）----------
@@ -129,19 +130,23 @@ function leafMaterial(tex: LeafTex, index: number, color: THREE.Color, tint: num
   const key = `${index}|${tinted.getHexString()}`;
   const hit = matCache.get(key);
   if (hit) return hit;
-  const mat = new THREE.MeshStandardMaterial({
-    map: tex.texture,
-    color: tinted,
-    alphaTest: 0.5,
-    side: THREE.DoubleSide,
-    roughness: 0.7,
-  });
+  const mat = deformable(
+    new THREE.MeshStandardMaterial({
+      map: tex.texture,
+      color: tinted,
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+      roughness: 0.7,
+    }),
+  );
   // 影子也要照葉形挖空，不然會投出方形的影子
-  const depth = new THREE.MeshDepthMaterial({
-    depthPacking: THREE.RGBADepthPacking,
-    map: tex.texture,
-    alphaTest: 0.5,
-  });
+  const depth = deformable(
+    new THREE.MeshDepthMaterial({
+      depthPacking: THREE.RGBADepthPacking,
+      map: tex.texture,
+      alphaTest: 0.5,
+    }),
+  );
   const entry = { mat, depth };
   matCache.set(key, entry);
   return entry;
@@ -228,10 +233,12 @@ export class PlantView {
     this.stems = new THREE.InstancedMesh(UNIT_CYLINDER, STEM_MATERIAL, capacity);
     this.stems.count = 0;
     this.stems.castShadow = true;
+    this.stems.customDepthMaterial = DEFORM_DEPTH;
     this.stems.frustumCulled = false;
     this.tipStems = new THREE.InstancedMesh(UNIT_CYLINDER, STEM_MATERIAL, 400);
     this.tipStems.count = 0;
     this.tipStems.castShadow = true;
+    this.tipStems.customDepthMaterial = DEFORM_DEPTH;
     this.tipStems.frustumCulled = false;
     this.group.add(this.stems, this.tipStems);
   }

@@ -32,7 +32,8 @@ import { analyzeGesture, type GestureSample } from '../../src/strokes/gesture';
 import type { Thumb } from '../../src/ui/panels';
 import { BG_PAPER, BG_SAMPLES, BG_USER } from '../02-brushes/backgrounds';
 import { Atmosphere, defaultAtmosphere } from './atmosphere';
-import { defaultFx, Effects } from './effects';
+import { updateDeform } from './deform';
+import { defaultFx, Effects, followGain } from './effects';
 import { BG_SOLID, createUI, SPECIES, type State } from './panel';
 import {
   defaultFallStyle,
@@ -876,6 +877,8 @@ renderer.setAnimationLoop((now: number) => {
   atmosphere.update(now, camera, renderer.domElement.height);
   probe.update(dt, state.listen.gain);
   panel.levels(probe.levels);
+  // 形體置換：把這一格的量（乘上聲音）推進植物的著色器
+  updateDeform(state.fx.deform, followGain(state.fx.deform.follow, probe.levels), dt / 1000);
   // 網格是畫的時候的輔助：藏介面（H）和存圖的那一格不畫
   grid.frame(camera, window.innerWidth, window.innerHeight, {
     show: state.view.grid && !saveRequested && !document.body.classList.contains('hide-hud'),

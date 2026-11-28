@@ -255,6 +255,23 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       slider(panel, amtLabel, f, 'amt', 0, 1, 0.01, changed, inner);
     };
 
+    section(
+      panel,
+      '形體置換：植物本身照 noise 變形，背景不動。漂＝整株被推歪，鼓＝往外脹；粗細小＝慢慢彎、大＝碎',
+      parent,
+    );
+    toggle(panel, '開', fx.deform, 'enabled', changed, parent);
+    slider(panel, '漂', fx.deform, 'drift', 0, 0.6, 0.005, changed, parent);
+    slider(panel, '鼓', fx.deform, 'swell', 0, 0.15, 0.001, changed, parent);
+    slider(panel, '粗細', fx.deform, 'scale', 0.3, 12, 0.05, changed, parent);
+    slider(panel, '流動速度', fx.deform, 'speed', 0, 3, 0.01, changed, parent);
+    follow(fx.deform.follow);
+    section(panel, '畫面置換：整張畫面照 noise 推歪，背景一起。粗細小＝大片、大＝碎', parent);
+    toggle(panel, '開', fx.warp, 'enabled', changed, parent);
+    slider(panel, '推多遠', fx.warp, 'amount', 0, 0.15, 0.001, changed, parent);
+    slider(panel, '粗細', fx.warp, 'scale', 0.5, 20, 0.1, changed, parent);
+    slider(panel, '流動速度', fx.warp, 'speed', 0, 3, 0.01, changed, parent);
+    follow(fx.warp.follow);
     section(panel, 'Glitch：橫向撕裂＋色偏', parent);
     toggle(panel, '開', fx.glitch, 'enabled', changed, parent);
     toggle(panel, '一直抖（關＝每 2–4 秒抖一下）', fx.glitch, 'wild', changed, parent);

@@ -11,6 +11,7 @@ import { HueSaturationShader } from 'three/examples/jsm/shaders/HueSaturationSha
 import { RGBShiftShader } from 'three/examples/jsm/shaders/RGBShiftShader.js';
 import { SepiaShader } from 'three/examples/jsm/shaders/SepiaShader.js';
 import { VignetteShader } from 'three/examples/jsm/shaders/VignetteShader.js';
+import { type DeformParams, defaultDeform, NOISE_GLSL } from './deform';
 import type { SoundLevels, SoundSource } from './soundProbe';
 
 /**
@@ -24,8 +25,18 @@ import type { SoundLevels, SoundSource } from './soundProbe';
  * Glitch 例外：跟了之後不再自己隨機抖，改成聲音超過（1 − amt）才抖。
  */
 export type Follow = { src: SoundSource | 'off'; amt: number };
+/** 跟聲音算出來的倍數：不跟＝1；跟了＝1 − amt + amt × 聲音 */
+export const followGain = (f: Follow, sound: SoundLevels): number =>
+  f.src === 'off' ? 1 : 1 - f.amt + f.amt * sound[f.src];
 
 export type FxParams = {
+  /** 形體置換：植物本身照 noise 變形、背景不動。不是畫面處理，是植物著色器裡的頂點位移，見 deform.ts */
+  deform: DeformParams;
+  /**
+   * 畫面置換：整張算好的畫面照 noise 推歪（背景一起），像隔著水或熱氣看。
+   * amount = 最多推畫面高度的幾分之幾；scale = noise 粗細（畫面高度裡有幾格）。跟聲音的是推多遠
+   */
+  warp: { enabled: boolean; amount: number; scale: number; speed: number; follow: Follow };
   /** 橫向撕裂＋色偏；wild = 一直抖（否則每 2–4 秒抖一下）；snow = 抖的時候疊多少白雪花（原版 200，淺色紙上會整片泛白） */
   glitch: { enabled: boolean; wild: boolean; snow: number; follow: Follow };
   /** 色散：紅藍兩版往相反方向錯開。跟聲音的是錯開的量 */
@@ -57,6 +68,8 @@ export type FxParams = {
 const noFollow = (amt = 0.8): Follow => ({ src: 'off', amt });
 
 export const defaultFx = (): FxParams => ({
+  deform: defaultDeform(),
+  warp: { enabled: false, amount: 0.03, scale: 3, speed: 0.5, follow: noFollow() },
   glitch: { enabled: false, wild: false, snow: 30, follow: noFollow(0.5) },
   rgb: { enabled: false, amount: 0.004, angle: 0, follow: noFollow() },
   grain: { enabled: false, intensity: 0.5, gray: false, follow: noFollow() },
@@ -102,6 +115,40 @@ const ScanlineShader = {
     }`,
 };
 
+/** 畫面置換：每個像素改去讀旁邊的像素，往哪邊偏由一片隨時間變的 noise 決定 */
+const WarpShader = {
+  name: 'WarpShader',
+  uniforms: {
+    tDiffuse: { value: null },
+    amount: { value: 0.03 },
+    scale: { value: 3 },
+    phase: { value: 0 },
+    aspect: { value: 1 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float amount;
+    uniform float scale;
+    uniform float phase;
+    uniform float aspect;
+    varying vec2 vUv;
+    ${NOISE_GLSL}
+    void main() {
+      // 乘上長寬比，noise 的格子才是正的；時間走第三個軸，所以是原地翻湧、不是整片平移
+      vec3 p = vec3(vUv.x * aspect, vUv.y, 0.0) * scale;
+      vec3 t = vec3(0.0, 0.0, phase);
+      vec2 push = vec2(deformFbm(p, t), deformFbm(p + vec3(19.7, 43.3, 0.0), t));
+      vec2 uv = vUv + vec2(push.x / aspect, push.y) * amount;
+      gl_FragColor = texture2D(tDiffuse, clamp(uv, 0.0, 1.0));
+    }`,
+};
+
 type Uniforms = { [name: string]: THREE.IUniform };
 const set = (u: Uniforms, name: string, value: unknown) => {
   const x = u[name];
@@ -144,6 +191,8 @@ export class Effects {
   private readonly trail = new AfterimagePass();
   private readonly hueSat = new ShaderPass(HueSaturationShader);
   private readonly sepia = new ShaderPass(SepiaShader);
+  private readonly warp = new ShaderPass(WarpShader);
+  private warpAt = performance.now();
   private readonly halftone = new HalftonePass({});
   private readonly dots = new DotScreenPass();
   private readonly rgb = new ShaderPass(RGBShiftShader);
@@ -195,6 +244,7 @@ export class Effects {
       this.trail,
       this.hueSat,
       this.sepia,
+      this.warp,
       this.halftone,
       this.dots,
       this.rgb,
@@ -209,7 +259,7 @@ export class Effects {
 
   /** 每一格：把面板上的設定（乘上聲音）推進各個效果，再畫。全部關掉時直接走原本的畫法 */
   render(p: FxParams, sound: SoundLevels): void {
-    const k = (f: Follow) => (f.src === 'off' ? 1 : 1 - f.amt + f.amt * sound[f.src]);
+    const k = (f: Follow) => followGain(f, sound);
 
     this.trail.enabled = p.trail.enabled;
     this.trail.damp = p.trail.damp * k(p.trail.follow);
@@ -220,6 +270,18 @@ export class Effects {
     set(this.hueSat.uniforms, 'saturation', p.tone.saturation * tone);
     this.sepia.enabled = p.tone.enabled && p.tone.sepia > 0;
     set(this.sepia.uniforms, 'amount', p.tone.sepia * tone);
+
+    // 畫面置換：量是 0 時畫面不變，這一格不經過這一關；時間用累加的，拉速度時 noise 不會整片跳走
+    const now = performance.now();
+    const warpAmount = p.warp.amount * k(p.warp.follow);
+    this.warp.enabled = p.warp.enabled && warpAmount !== 0;
+    set(this.warp.uniforms, 'amount', warpAmount);
+    set(this.warp.uniforms, 'scale', p.warp.scale);
+    const phase = this.warp.uniforms.phase;
+    if (phase) phase.value += (Math.min(100, now - this.warpAt) / 1000) * p.warp.speed;
+    this.warpAt = now;
+    const css = this.renderer.getSize(this.size);
+    set(this.warp.uniforms, 'aspect', css.x / Math.max(1, css.y));
 
     // 「一般」模式蓋 0、又沒變黑白時就是原圖，不用跑（其他模式蓋 0 是純網點，要跑）
     const htPlain = p.halftone.blend === 0 && p.halftone.mode === 1 && !p.halftone.gray;
@@ -275,6 +337,7 @@ export class Effects {
    */
   private release(p: FxParams): void {
     const wanted =
+      p.warp.enabled ||
       p.trail.enabled ||
       p.tone.enabled ||
       p.halftone.enabled ||

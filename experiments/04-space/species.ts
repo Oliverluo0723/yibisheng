@@ -15,6 +15,7 @@ import {
   type LilyStalk,
   type StockStalk,
 } from '../../src/growth/species3d';
+import { DEFORM_DEPTH, deformable } from './deform';
 
 /**
  * 草、曼珠沙華、紫羅蘭在場景裡的樣子。全部用 InstancedMesh（同一種零件一次畫完），
@@ -146,9 +147,11 @@ function petalTexture(): THREE.CanvasTexture {
 const PETAL_TEX = petalTexture();
 
 const matPlain = (rough = 0.8) =>
-  new THREE.MeshStandardMaterial({ roughness: rough, side: THREE.DoubleSide });
+  deformable(new THREE.MeshStandardMaterial({ roughness: rough, side: THREE.DoubleSide }));
 const matPetal = () =>
-  new THREE.MeshStandardMaterial({ map: PETAL_TEX, roughness: 0.55, side: THREE.DoubleSide });
+  deformable(
+    new THREE.MeshStandardMaterial({ map: PETAL_TEX, roughness: 0.55, side: THREE.DoubleSide }),
+  );
 
 function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, count: number) {
   const m = new THREE.InstancedMesh(geo, mat, Math.max(1, count));
@@ -156,6 +159,8 @@ function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, count: number
   for (let i = 0; i < m.instanceMatrix.count; i++) m.setMatrixAt(i, ZERO);
   m.count = 0;
   m.castShadow = true;
+  // 影子跟著形體置換一起變形（見 deform.ts）
+  m.customDepthMaterial = DEFORM_DEPTH;
   m.receiveShadow = true;
   m.frustumCulled = false;
   return m;
