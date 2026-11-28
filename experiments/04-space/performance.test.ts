@@ -307,6 +307,32 @@ describe('PerformanceRecorder', () => {
     expect(cam[cam.length - 1][0]).toBe(Math.round(last));
   });
 
+  test.each([
+    ['gap 交替 16.2 與 16.4', (i: number) => (i % 2 ? 16.4 : 16.2)],
+    [
+      '隨機 gap 15.5–17.5（固定種子）',
+      (() => {
+        let s = 12345;
+        return () => {
+          s = (s * 1664525 + 1013904223) % 4294967296;
+          return 15.5 + 2 * (s / 4294967296);
+        };
+      })(),
+    ],
+  ])('畫格時間有抖動時仍至少每秒 30 筆：%s', (_name, gap) => {
+    const h = make();
+    h.rec.reset(snap('a'));
+    let t = 0;
+    for (let i = 0; t < 20000; i++) {
+      h.at(t);
+      h.rec.camera(v(i), v());
+      t += gap(i);
+    }
+    const n = h.rec.toFile({ w: 1, h: 1 }, 0).camera.length;
+    expect(n).toBeGreaterThanOrEqual(30 * 20);
+    expect(n).toBeLessThanOrEqual(31 * 20 + 1);
+  });
+
   test('存了再讀回來一樣', () => {
     const h = make();
     h.rec.reset(snap('a'));

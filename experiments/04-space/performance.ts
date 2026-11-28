@@ -67,8 +67,6 @@ export type PerfData = {
   durationMs: number;
 };
 
-/** 存檔時鏡頭的取樣間隔：每秒 30 筆（留 0.5 ms 的餘地給時間的抖動） */
-const CAMERA_MIN_GAP = 1000 / 30 - 0.5;
 /** 這些事件屬於某一筆；停下時被立刻做完的筆，它們在 T 之後的事件要移到 T */
 const STROKE_TAIL = new Set(['seg', 'speed', 'lift', 'finish', 'remove']);
 
@@ -263,14 +261,19 @@ function emptySnapshot(): SettingsSnapshot {
   return { shape: {}, background: {}, effects: {}, scene: {}, sound: {} };
 }
 
-/** 鏡頭降到每秒約 30 筆：跟上一筆留下的差夠大才留，最後一筆一定留 */
+/**
+ * 鏡頭降到每秒約 30 筆：時間切成 1000/30 ms 的格子（從第一筆算起），
+ * 每一格留第一個到達的那筆，所以畫格時間有抖動也不會少於每秒 30 筆；最後一筆一定留
+ */
 function downsample(samples: readonly CameraSample[]): CameraSample[] {
   const out: CameraSample[] = [];
-  let lastT = Number.NEGATIVE_INFINITY;
+  const slot = 1000 / 30;
+  let next = Number.NEGATIVE_INFINITY;
   samples.forEach((c, i) => {
     const isLast = i === samples.length - 1;
-    if (!isLast && c[0] - lastT < CAMERA_MIN_GAP) return;
-    lastT = c[0];
+    if (c[0] < next && !isLast) return;
+    if (next === Number.NEGATIVE_INFINITY) next = c[0];
+    next += slot * Math.max(1, Math.floor((c[0] - next) / slot) + 1);
     out.push([Math.round(c[0]), r4(c[1]), r4(c[2]), r4(c[3]), r4(c[4]), r4(c[5]), r4(c[6])]);
   });
   return out;
