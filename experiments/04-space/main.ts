@@ -32,7 +32,8 @@ import { analyzeGesture, type GestureSample } from '../../src/strokes/gesture';
 import type { Thumb } from '../../src/ui/panels';
 import { BG_PAPER, BG_SAMPLES, BG_USER } from '../02-brushes/backgrounds';
 import { Atmosphere, defaultAtmosphere } from './atmosphere';
-import { createUI, SPECIES, type State } from './panel';
+import { defaultFx, Effects } from './effects';
+import { BG_SOLID, createUI, SPECIES, type State } from './panel';
 import {
   defaultFallStyle,
   defaultLeafStyle,
@@ -41,6 +42,7 @@ import {
   makeLeafTextures,
   PlantView,
 } from './plantView';
+import { SoundProbe } from './soundProbe';
 import { GrassView, type Grower, LILY_RED, LilacView, LilyView, StockView } from './species';
 
 /** 04 的聲音預設是「暗」（明＝原本的聲音，面板一鍵切回） */
@@ -61,8 +63,10 @@ const state: State = {
   view: { autoRotate: false, rotateSpeed: 0.6, fog: 0.08, shadow: 0.22 },
   space: { ...defaultAtmosphere },
   sound: { enabled: true, volume: 0.8, engine: 'botanica', botanica: darkBotanicaParams() },
-  bg: { choice: BG_PAPER },
+  bg: { choice: BG_PAPER, solid: '#17171c' },
   hand: defaultHandSettings(),
+  fx: defaultFx(),
+  listen: { gain: 1 },
 };
 const ui = { palette: 0, color: 0, auto: false, autoNext: 0, hand: false };
 const penParams = { ...defaultPenParams };
@@ -72,6 +76,8 @@ const basic = new WebAudioEngine(13);
 const botanica = createBotanicaEngine(state.sound.botanica);
 const engine = (): SoundEngine => (state.sound.engine === 'botanica' ? botanica : basic);
 let audioStarted = false;
+/** 畫面聽聲音（音量與低中高三段），給畫面處理跟；聲音起來後才接上 */
+const probe = new SoundProbe();
 /** 把面板上的聲音設定推給引擎；Botanica 在關聲音或切到原本時整個靜音（含底） */
 function syncSound() {
   basic.setVolume(state.sound.volume);
@@ -90,7 +96,7 @@ const heat = new Heat({ halfLifeMs: state.arc.halfLifeMs });
 const witherClock = new WitherClock();
 // 除錯：在 console 看熱度與乾燥時鐘（window.__exp04）
 Object.assign(window as unknown as Record<string, unknown>, {
-  __exp04: { heat, witherClock, botanica },
+  __exp04: { heat, witherClock, botanica, probe },
 });
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -100,7 +106,8 @@ const status = (msg: string) => {
 const palette = () => PALETTES[ui.palette] ?? (PALETTES[0] as (typeof PALETTES)[number]);
 
 // ---------- three.js 場景 ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+// 不開 preserveDrawingBuffer（開了有些平台每一格要多抄一次畫面）；存圖改在畫完那一格當下抓，見 save
+const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -159,12 +166,17 @@ scene.add(ground);
 const atmosphere = new Atmosphere(GROUND_Y);
 scene.add(atmosphere.group);
 
+// 畫面處理（試玩版）：全部關掉時等於沒有，見 effects.ts
+const effects = new Effects(renderer, scene, camera);
+
 let bgKey = '';
 function applyLook() {
-  const paper = new THREE.Color(palette().paper.hex);
-  const b = state.bg.choice === BG_PAPER ? undefined : backdrops.get(state.bg.choice);
-  // 背景只有在換了背景或換了紙時才重建（拉滑桿不用）
-  const key = `${state.bg.choice}|${ui.palette}|${b ? 1 : 0}`;
+  // 純色：一整片自己挑的顏色，沒有天、遠山、草；霧也跟著這個顏色
+  const solid = state.bg.choice === BG_SOLID;
+  const paper = new THREE.Color(solid ? state.bg.solid : palette().paper.hex);
+  const b = state.bg.choice === BG_PAPER || solid ? undefined : backdrops.get(state.bg.choice);
+  // 背景只有在換了背景、換了紙或換了純色的顏色時才重建（拉滑桿不用）
+  const key = `${state.bg.choice}|${ui.palette}|${b ? 1 : 0}|${solid ? state.bg.solid : ''}`;
   atmosphere.setParams(state.space);
   if (key === bgKey) {
     scene.fog = state.view.fog > 0 ? new THREE.FogExp2(paper, state.view.fog) : null;
@@ -191,10 +203,12 @@ function applyLook() {
   groundMat.opacity = state.view.shadow;
   controls.autoRotateSpeed = state.view.rotateSpeed;
   atmosphere.setPalette(palette().paper.hex, palette().grain, palette().dark);
-  atmosphere.group.visible = b === undefined;
-  document.body.classList.toggle('dark', palette().dark);
+  atmosphere.group.visible = b === undefined && !solid;
+  // 介面的深淺：純色看那個顏色本身暗不暗，其餘跟著紙
+  const hsl = paper.getHSL({ h: 0, s: 0, l: 0 });
+  document.body.classList.toggle('dark', solid ? hsl.l < 0.45 : palette().dark);
   document.body.classList.toggle('media', b !== undefined);
-  document.body.style.background = palette().paper.hex;
+  document.body.style.background = `#${paper.getHexString()}`;
 }
 
 /**
@@ -313,7 +327,10 @@ function facingPlane() {
 function beginDraw(x: number, y: number, byHand = false): boolean {
   if (!audioStarted) {
     audioStarted = true;
-    void Promise.all([basic.start(), botanica.start()]).then(syncSound);
+    void Promise.all([basic.start(), botanica.start()]).then(() => {
+      syncSound();
+      probe.start();
+    });
   }
   finishDrawing();
   mouseX = x;
@@ -513,7 +530,7 @@ function stepDrawing() {
 async function selectBackground(choice: string) {
   state.bg.choice = choice;
   panel.updateBackground();
-  if (choice !== BG_PAPER && !backdrops.has(choice)) {
+  if (choice !== BG_PAPER && choice !== BG_SOLID && !backdrops.has(choice)) {
     const sample = BG_SAMPLES.find((x) => x.name === choice);
     if (!sample) return;
     status(`背景載入中：${choice}…`);
@@ -551,6 +568,7 @@ function backgroundThumbs(): Thumb[] {
   const user = backdrops.get(BG_USER);
   return [
     { label: BG_PAPER, kind: 'color', src: palette().paper.hex },
+    { label: BG_SOLID, kind: 'color', src: state.bg.solid },
     ...BG_SAMPLES.map((x) => ({ label: x.name, kind: x.kind, src: x.src })),
     ...(user?.objectUrl ? [{ label: BG_USER, kind: user.kind, src: user.objectUrl }] : []),
   ];
@@ -585,7 +603,12 @@ function clear() {
   }
   items = [];
 }
+/** 畫布的內容只在畫完的那一格讀得到，所以存圖是記一筆、由主迴圈在下一格畫完後抓（captureFrame） */
+let saveRequested = false;
 function save() {
+  saveRequested = true;
+}
+function captureFrame() {
   renderer.domElement.toBlob((blob) => {
     if (!blob) return;
     const a = document.createElement('a');
@@ -752,6 +775,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  effects.setSize(window.innerWidth, window.innerHeight);
 });
 
 // ---------- 主迴圈 ----------
@@ -837,7 +861,13 @@ renderer.setAnimationLoop((now: number) => {
   controls.update();
   renderHeat(heat.value(now), dry, soundStage());
   atmosphere.update(now, camera, renderer.domElement.height);
-  renderer.render(scene, camera);
+  probe.update(dt, state.listen.gain);
+  panel.levels(probe.levels);
+  effects.render(state.fx, probe.levels);
+  if (saveRequested) {
+    saveRequested = false;
+    captureFrame();
+  }
 });
 
 applyLook();

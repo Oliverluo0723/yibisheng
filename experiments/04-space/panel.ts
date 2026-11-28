@@ -19,7 +19,9 @@ import {
   toggle,
 } from '../../src/ui/panels';
 import type { AtmosphereParams } from './atmosphere';
+import type { Follow, FxParams } from './effects';
 import type { FallStyle, LeafStyle, StemStyle } from './plantView';
+import type { SoundLevels, SoundSource } from './soundProbe';
 
 export type State = {
   growth: Growth3DParams;
@@ -50,10 +52,18 @@ export type State = {
   };
   /** 「紙」背景的空間感（天、遠山、浮塵），見 atmosphere.ts */
   space: AtmosphereParams;
-  bg: { choice: string };
+  /** solid = 選「純色」時的顏色（#rrggbb） */
+  bg: { choice: string; solid: string };
   /** 手勢設定（見 src/input/handControls.ts） */
   hand: HandSettings;
+  /** 畫面處理（試玩版），見 effects.ts */
+  fx: FxParams;
+  /** 畫面聽聲音的靈敏度（1 = 原樣），見 soundProbe.ts */
+  listen: { gain: number };
 };
+
+/** 背景選項：一整片自己挑的顏色（沒有天、遠山、草） */
+export const BG_SOLID = '純色';
 
 export const SPECIES = [
   { name: '押花樹', note: '分枝 + 真實葉片照片' },
@@ -63,7 +73,7 @@ export const SPECIES = [
   { name: '丁香', note: '木質直枝、對生心形葉，頂端一串圓錐花序的小花由下往上開' },
 ];
 
-const TABS = ['此種', '鏡', '景', '聲', '筆尖', '手'] as const;
+const TABS = ['此種', '鏡', '景', '效', '聲', '筆尖', '手'] as const;
 type Tab = (typeof TABS)[number];
 
 export type Actions = {
@@ -120,7 +130,11 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   );
   const content = region(panel);
 
+  /** 「效」分頁上那幾條即時的聲音量表（換分頁就沒了） */
+  let meter: { key: SoundSource; fill: HTMLElement }[] = [];
+
   function render() {
+    meter = [];
     content((parent) => {
       if (tab === '此種') renderSpecies(parent);
       else if (tab === '鏡') {
@@ -138,11 +152,31 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
           parent,
         );
         button(panel, '＋ 選自己的圖片或影片（也可以拖進畫面）', pickFile, parent);
+        if (s.bg.choice === BG_SOLID) {
+          const row = el('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:8px';
+          const input = el('input');
+          input.type = 'color';
+          input.value = s.bg.solid;
+          input.style.cssText =
+            'flex:1;height:28px;padding:0;border:0;background:none;cursor:pointer';
+          // 拖的時候畫面和底部的鈕即時跟；放開才重畫這一頁（不然選色器會被重畫掉）
+          input.addEventListener('input', () => {
+            s.bg.solid = input.value;
+            changed();
+            renderBar();
+          });
+          input.addEventListener('change', () => render());
+          row.append(el('span', 'ui-sub', '純色的顏色'), input);
+          parent.append(row);
+        }
         // 以下只管「紙」：紙不是一個色塊，是一個有遠近的地方
         slider(panel, '天光（紙）', s.space, 'sky', 0, 1.5, 0.01, changed, parent);
         slider(panel, '遠山（紙）', s.space, 'hills', 0, 1, 0.01, changed, parent);
         slider(panel, '浮塵（紙）', s.space, 'motes', 0, 1.5, 0.01, changed, parent);
         slider(panel, '地上的草（紙）', s.space, 'grass', 0, 1, 0.01, changed, parent);
+      } else if (tab === '效') {
+        renderFx(parent);
       } else if (tab === '聲') {
         renderSound(parent);
       } else if (tab === '手') {
@@ -156,6 +190,146 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       }
     });
     panel.refresh();
+  }
+
+  /** 「效」分頁：畫面處理（試玩版）。每個效果一個開關，可以疊著開 */
+  function renderFx(parent: HTMLElement) {
+    const fx = s.fx;
+    button(
+      panel,
+      '全部關掉',
+      () => {
+        for (const v of Object.values(fx)) v.enabled = false;
+        changed();
+        panel.refresh();
+      },
+      parent,
+    );
+    // 畫面聽到的聲音：五條量表＋靈敏度。各效果底下的「跟聲音」跟的就是這五條。
+    // 前四條是「現在多響」，「衝」是突然變大的那一下（鼓點、切碎）
+    section(panel, '畫面聽到的聲音（只聽 Botanica；音量拉小這裡也變小）', parent);
+    const bars = el('div');
+    bars.style.cssText =
+      'display:grid;grid-template-columns:auto 1fr;gap:4px 8px;align-items:center';
+    for (const [key, label] of [
+      ['level', '音量'],
+      ['low', '低'],
+      ['mid', '中'],
+      ['high', '高'],
+      ['hit', '衝'],
+    ] as const) {
+      const track = el('div');
+      track.style.cssText =
+        'height:4px;border-radius:2px;background:var(--ui-line);overflow:hidden';
+      const fill = el('div');
+      fill.style.cssText = 'height:100%;width:0;background:var(--ui-fg)';
+      track.append(fill);
+      bars.append(el('span', 'ui-sub', label), track);
+      meter.push({ key, fill });
+    }
+    parent.append(bars);
+    slider(panel, '靈敏度', s.listen, 'gain', 0.2, 4, 0.05, changed, parent);
+
+    /** 每個效果底下那一摺：聽哪一段、跟多少 */
+    const follow = (f: Follow, amtLabel = '跟多少（滿＝沒聲音就沒效果）') => {
+      const inner = fold('跟聲音', parent, f.src !== 'off');
+      segmented<Follow['src']>(
+        panel,
+        [
+          { label: '不跟', value: 'off' },
+          { label: '音量', value: 'level' },
+          { label: '低', value: 'low' },
+          { label: '中', value: 'mid' },
+          { label: '高', value: 'high' },
+          { label: '衝', value: 'hit' },
+        ],
+        () => f.src,
+        (v) => {
+          f.src = v;
+          changed();
+        },
+        inner,
+      );
+      slider(panel, amtLabel, f, 'amt', 0, 1, 0.01, changed, inner);
+    };
+
+    section(panel, 'Glitch：橫向撕裂＋色偏', parent);
+    toggle(panel, '開', fx.glitch, 'enabled', changed, parent);
+    toggle(panel, '一直抖（關＝每 2–4 秒抖一下）', fx.glitch, 'wild', changed, parent);
+    slider(panel, '雪花（原版 200）', fx.glitch, 'snow', 0, 200, 1, changed, parent);
+    follow(fx.glitch.follow, '多容易抖（跟了就不再自己抖）');
+    section(panel, '色散', parent);
+    toggle(panel, '開', fx.rgb, 'enabled', changed, parent);
+    slider(panel, '錯開多少', fx.rgb, 'amount', 0, 0.03, 0.0005, changed, parent);
+    slider(panel, '方向（度）', fx.rgb, 'angle', 0, 360, 1, changed, parent);
+    follow(fx.rgb.follow);
+    section(panel, '顆粒', parent);
+    toggle(panel, '開', fx.grain, 'enabled', changed, parent);
+    slider(panel, '強度', fx.grain, 'intensity', 0, 1.5, 0.01, changed, parent);
+    toggle(panel, '變黑白', fx.grain, 'gray', changed, parent);
+    follow(fx.grain.follow);
+    section(panel, '掃描線', parent);
+    toggle(panel, '開', fx.scan, 'enabled', changed, parent);
+    slider(panel, '深淺', fx.scan, 'strength', 0, 1, 0.01, changed, parent);
+    slider(panel, '線距（像素）', fx.scan, 'spacing', 2, 12, 0.5, changed, parent);
+    follow(fx.scan.follow);
+    section(panel, '網點（彩色）', parent);
+    toggle(panel, '開', fx.halftone, 'enabled', changed, parent);
+    slider(panel, '點大小', fx.halftone, 'radius', 1, 20, 0.5, changed, parent);
+    slider(panel, '蓋多少（0 = 原圖）', fx.halftone, 'blend', 0, 1, 0.01, changed, parent);
+    segmented<number>(
+      panel,
+      [
+        { label: '圓', value: 1 },
+        { label: '橢圓', value: 2 },
+        { label: '線', value: 3 },
+        { label: '方', value: 4 },
+        { label: '菱', value: 5 },
+      ],
+      () => fx.halftone.shape,
+      (v) => {
+        fx.halftone.shape = v;
+        changed();
+      },
+      parent,
+    );
+    segmented<number>(
+      panel,
+      [
+        { label: '一般', value: 1 },
+        { label: '相乘', value: 2 },
+        { label: '相加', value: 3 },
+        { label: '取亮', value: 4 },
+        { label: '取暗', value: 5 },
+      ],
+      () => fx.halftone.mode,
+      (v) => {
+        fx.halftone.mode = v;
+        changed();
+      },
+      parent,
+    );
+    toggle(panel, '變黑白', fx.halftone, 'gray', changed, parent);
+    follow(fx.halftone.follow);
+    section(panel, '點陣（黑白）', parent);
+    toggle(panel, '開', fx.dots, 'enabled', changed, parent);
+    slider(panel, '點的疏密', fx.dots, 'scale', 0.2, 3, 0.01, changed, parent);
+    follow(fx.dots.follow);
+    section(panel, '殘影：動過的地方拖一條尾巴', parent);
+    toggle(panel, '開', fx.trail, 'enabled', changed, parent);
+    slider(panel, '拖多久', fx.trail, 'damp', 0.5, 0.99, 0.005, changed, parent);
+    follow(fx.trail.follow);
+    section(panel, '暗角', parent);
+    toggle(panel, '開', fx.vignette, 'enabled', changed, parent);
+    slider(panel, '多暗', fx.vignette, 'darkness', 0, 2, 0.01, changed, parent);
+    slider(panel, '範圍', fx.vignette, 'offset', 0.3, 2, 0.01, changed, parent);
+    follow(fx.vignette.follow);
+    section(panel, '色調', parent);
+    toggle(panel, '開', fx.tone, 'enabled', changed, parent);
+    slider(panel, '飽和（負＝褪色）', fx.tone, 'saturation', -1, 1, 0.01, changed, parent);
+    slider(panel, 'Sepia', fx.tone, 'sepia', 0, 1, 0.01, changed, parent);
+    slider(panel, '色相偏移', fx.tone, 'hue', -1, 1, 0.01, changed, parent);
+    follow(fx.tone.follow);
   }
 
   /** 「此種」分頁：只放目前這種植物用得到的設定 */
@@ -454,5 +628,9 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       if (tab === '景') render();
     },
     toggleSettings,
+    /** 每一格：更新「效」分頁上的聲音量表（不在那一頁時沒事做） */
+    levels(l: SoundLevels) {
+      for (const m of meter) m.fill.style.width = `${(l[m.key] * 100).toFixed(0)}%`;
+    },
   };
 }
