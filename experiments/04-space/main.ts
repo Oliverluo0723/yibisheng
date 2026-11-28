@@ -376,6 +376,10 @@ type Replay = {
   startAt: number;
   takeover: Takeover;
   mp4: boolean;
+  /** 最近一次照記錄套上的形狀類（套完之後 state 的樣子）：形狀類一律照記錄，看的人改了就套回去 */
+  shape: unknown;
+  /** 錄影是這次重播自己開的、還在錄：停止重播時只停這一個 */
+  ownsRecording: boolean;
 };
 let replay: Replay | null = null;
 /** startReplay 正在等聲音、葉子、錄影起來（還沒開始播）：這段時間也不收畫、復原、清空 */
@@ -1177,11 +1181,29 @@ function pick(snap: SettingsSnapshot, keys: Partial<SettingsSnapshot>): Partial<
  * 「上次套上去的」記的是套完之後 state 真的長什麼樣（背景退回紙時是紙），之後才不會被誤當成接管。
  */
 function applyRecordedSettings(r: Replay, groups: Partial<SettingsSnapshot>): void {
+  holdShape(r);
   r.takeover.check(groupsOf(state, ui.palette));
   const g = r.takeover.filter(groups);
   if (Object.keys(g).length === 0) return;
   applySettings(g);
-  r.takeover.applied(pick(groupsOf(state, ui.palette), g));
+  const now = groupsOf(state, ui.palette);
+  r.takeover.applied(pick(now, g));
+  if ('shape' in g) r.shape = now.shape;
+}
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * 形狀類一律照記錄（spec §4.4）：看的人在面板、G、種類列改了，就套回記錄的值；
+ * 門檻的鏡像（l3、botanica）跟著回來，接管的比對才不會把聲音當成被改了。回傳有沒有套回去。
+ */
+function holdShape(r: Replay): boolean {
+  if (sameJson(groupsOf(state, ui.palette).shape, r.shape)) return false;
+  applyGroups(state, { shape: r.shape });
+  syncThresholds();
+  onSettingsChanged();
+  panel.refresh();
+  return true;
 }
 
 /** 重播的一個事件照 type 交給「對場景做的事」 */
@@ -1229,6 +1251,8 @@ async function startReplay(mp4: boolean): Promise<void> {
     return;
   }
   replayStarting = true;
+  /** 這次呼叫自己開了錄影（出錯時要收掉的只有這一個） */
+  let startedRecording = false;
   try {
     finishDrawing();
     // 聲音：還沒起過的話這一下把它起起來。瀏覽器還不讓出聲（例如剛開頁面就拖檔進來）時 resume 會一直等，
@@ -1238,11 +1262,17 @@ async function startReplay(mp4: boolean): Promise<void> {
     // 引擎正在換（start 還沒好）：等它好，wipeScene 才能整個換新的
     for (let i = 0; switching && i < 60; i++) await wait(50);
     if (mp4) {
+      // 上面等的時候可能按了 V：已經在錄就不再開一個（再開會蓋掉現在的錄影）
+      if (capture.recording || recordRatio !== null || recBusy) {
+        status('正在錄影：先停掉錄影（V）再重播並錄成 mp4');
+        return;
+      }
       await startRecord();
       if (!capture.recording) {
         status('錄影開不起來，重播沒有開始');
         return;
       }
+      startedRecording = true;
     }
     // 等的時候還在收尾的那一筆（不會有新的：上面擋著）
     finishDrawing();
@@ -1257,10 +1287,21 @@ async function startReplay(mp4: boolean): Promise<void> {
       startAt: performance.now(),
       takeover,
       mp4,
+      shape: groupsOf(state, ui.palette).shape,
+      ownsRecording: startedRecording,
     };
     replayShownSec = -1;
     controls.enabled = false;
     panel.setReplaying(true);
+  } catch (err) {
+    // 出錯了：記錄器回到能用的狀態（停在 0、記錄先不動）、鏡頭與按鈕還原、自己開的錄影收掉
+    console.error(err);
+    replay = null;
+    if (recorder.mode === 'replaying') recorder.holdAt(0, [], groupsOf(state, ui.palette));
+    controls.enabled = true;
+    panel.setReplaying(false);
+    if (startedRecording && (capture.recording || recordRatio !== null)) void stopRecord();
+    status('重播開不起來（看 console）');
   } finally {
     replayStarting = false;
   }
@@ -1285,8 +1326,13 @@ function stepReplay(now: number): void {
   const t = now - r.startAt;
   if (now - lastSettingsCheck >= 250) {
     lastSettingsCheck = now;
+    // 形狀類先套回記錄（連門檻的鏡像），再看別的類有沒有被接管
+    if (holdShape(r)) replayNote('重播中形狀類的設定照記錄（先停止重播再改）');
+    syncThresholds();
     r.takeover.check(groupsOf(state, ui.palette));
   }
+  // 自己開的錄影途中自己停了（視窗大小變了、中斷）：之後 V 再開的那個不歸重播管
+  if (r.ownsRecording && !capture.recording && recordRatio === null) r.ownsRecording = false;
   // 鏡頭先到位：這一格下筆的網格大小照這一刻的遠近
   replayCamera(r, t);
   for (const e of r.timeline.due(t)) playEvent(r, e);
@@ -1316,6 +1362,8 @@ function stopReplay(finished: boolean): void {
     for (const e of r.timeline.takeStroke(it.no)) playEvent(r, e);
     keep.push(it.no);
   }
+  // 停下後面板停在記錄裡的形狀類（看的人最後 250 ms 內改的也套回去）
+  holdShape(r);
   recorder.holdAt(T, keep, groupsOf(state, ui.palette));
   controls.enabled = true;
   replay = null;
@@ -1326,8 +1374,8 @@ function stopReplay(finished: boolean): void {
       ? '重播完了，接著畫就從這裡接下去'
       : `重播停在 ${formatElapsed(T)}，接著畫就從這裡接下去`,
   );
-  // 重播並錄成 mp4：一起停錄、存檔（錄影途中已經自己停了的就不再停）
-  if (r.mp4 && (capture.recording || recordRatio !== null)) void stopRecord();
+  // 重播並錄成 mp4：一起停錄、存檔（只停這次重播自己開、還在錄的那一個）
+  if (r.ownsRecording && (capture.recording || recordRatio !== null)) void stopRecord();
 }
 
 /**

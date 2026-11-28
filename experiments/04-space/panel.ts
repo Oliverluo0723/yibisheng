@@ -693,9 +693,12 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   const replayPop = el('div', 'ui-pop');
   replayPop.hidden = true;
   replayPop.style.width = 'auto';
-  replayPop.style.display = 'flex';
-  replayPop.style.flexDirection = 'column';
-  replayPop.style.gap = '6px';
+  // 直排的版面放在裡面那一層：.ui-pop 本身不能有 inline 的 display，不然蓋過 [hidden]、關不掉
+  const replayList = el('div');
+  replayList.style.display = 'flex';
+  replayList.style.flexDirection = 'column';
+  replayList.style.gap = '6px';
+  replayPop.append(replayList);
   if (replayBtn && menu) {
     // 打開檔案：只收演出檔（.json）
     const perfInput = el('input');
@@ -731,7 +734,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
         replayPop.hidden = true;
         fn();
       };
-      replayPop.append(b);
+      replayList.append(b);
     }
     replayBtn.title = '重播這一場、存成檔案、打開別場的檔案';
     replayBtn.onclick = () => {
