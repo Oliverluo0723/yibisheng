@@ -44,6 +44,7 @@ import {
 } from './plantView';
 import { SoundProbe } from './soundProbe';
 import { GrassView, type Grower, LILY_RED, LilacView, LilyView, StockView } from './species';
+import { niceStep, StrokeGrid } from './strokeGrid';
 
 /** 04 的聲音預設是「暗」（明＝原本的聲音，面板一鍵切回） */
 function darkBotanicaParams() {
@@ -60,7 +61,7 @@ const state: State = {
   wither: { auto: true, manual: 0, graceSec: 25, heatThreshold: 0.5, fullSec: 100 },
   fall: { ...defaultFallStyle },
   arc: { ...defaultArcParams },
-  view: { autoRotate: false, rotateSpeed: 0.6, fog: 0.08, shadow: 0.22 },
+  view: { autoRotate: false, rotateSpeed: 0.6, fog: 0.08, shadow: 0.22, grid: true },
   space: { ...defaultAtmosphere },
   sound: { enabled: true, volume: 0.8, engine: 'botanica', botanica: darkBotanicaParams() },
   bg: { choice: BG_PAPER, solid: '#17171c' },
@@ -165,6 +166,12 @@ scene.add(ground);
 // 「紙」背景的空間：天、遠山、地、浮塵（選了圖片 / 影片時藏起來）
 const atmosphere = new Atmosphere(GROUND_Y);
 scene.add(atmosphere.group);
+
+// 畫的時候包住這一筆的網格與座標（見 strokeGrid.ts）
+const grid = new StrokeGrid(document.body);
+scene.add(grid.group);
+/** 一格在螢幕上大約幾個像素（下筆那一刻的遠近） */
+const GRID_CELL_PX = 24;
 
 // 畫面處理（試玩版）：全部關掉時等於沒有，見 effects.ts
 const effects = new Effects(renderer, scene, camera);
@@ -345,6 +352,7 @@ function beginDraw(x: number, y: number, byHand = false): boolean {
   scene.add(view.group);
   items.push({ view });
   const first = pen.reset(x, y);
+  grid.begin(camera, controls.target, niceStep(GRID_CELL_PX * worldPerPx));
   drawing = {
     view,
     points: [start],
@@ -455,6 +463,7 @@ function finishDrawing() {
   const d = drawing;
   if (!d) return;
   drawing = null;
+  grid.commit();
   if (!state.grow.enabled || d.points.length < 2) return;
   const seed = hashString(`${performance.now()}-${d.points.length}`);
   const item = items.find((x) => x.view === d.view);
@@ -511,6 +520,7 @@ function stepDrawing() {
   }
   const w = screenToPlane(s.x, s.y, d.plane);
   if (w) {
+    grid.track(w, `${SPECIES[d.kind]?.name ?? ''} · ${d.points.length} 點`);
     // 押花樹的主莖粗；草和花的那一筆只是細細的「種下去的線」
     const r = Math.max(0.0015, s.width * d.worldPerPx * (d.kind === 0 ? 0.35 : 0.1));
     const dx = w.x - d.lastWorld.x;
@@ -588,6 +598,7 @@ function removedFromScene(it: Item) {
 }
 function undo() {
   finishDrawing();
+  grid.clear();
   const last = items.pop();
   if (!last) return;
   last.view.dispose();
@@ -596,6 +607,7 @@ function undo() {
 }
 function clear() {
   finishDrawing();
+  grid.clear();
   for (const it of items) {
     it.view.dispose();
     it.grower?.dispose();
@@ -757,6 +769,7 @@ window.addEventListener('keydown', (ev) => {
     void selectBackground(list[(list.indexOf(state.bg.choice) + 1) % list.length] ?? BG_PAPER);
   } else if (k === 'r') state.view.autoRotate = !state.view.autoRotate;
   else if (k === 'g') state.grow.enabled = !state.grow.enabled;
+  else if (k === 'x') state.view.grid = !state.view.grid;
   else if (k === 'm') {
     state.sound.enabled = !state.sound.enabled;
     syncSound();
@@ -863,6 +876,11 @@ renderer.setAnimationLoop((now: number) => {
   atmosphere.update(now, camera, renderer.domElement.height);
   probe.update(dt, state.listen.gain);
   panel.levels(probe.levels);
+  // 網格是畫的時候的輔助：藏介面（H）和存圖的那一格不畫
+  grid.frame(camera, window.innerWidth, window.innerHeight, {
+    show: state.view.grid && !saveRequested && !document.body.classList.contains('hide-hud'),
+    dark: document.body.classList.contains('dark'),
+  });
   effects.render(state.fx, probe.levels);
   if (saveRequested) {
     saveRequested = false;

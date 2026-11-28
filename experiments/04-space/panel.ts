@@ -42,7 +42,8 @@ export type State = {
   fall: FallStyle;
   /** 起伏（草稿）：熱度決定每一筆長多少、停手冷了就枯 */
   arc: ArcParams;
-  view: { autoRotate: boolean; rotateSpeed: number; fog: number; shadow: number };
+  /** grid = 畫的時候顯示包住這一筆的網格與座標，見 strokeGrid.ts */
+  view: { autoRotate: boolean; rotateSpeed: number; fog: number; shadow: number; grid: boolean };
   sound: {
     enabled: boolean;
     volume: number;
@@ -142,6 +143,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
         slider(panel, '自轉速度', s.view, 'rotateSpeed', 0.1, 4, 0.05, changed, parent);
         slider(panel, '霧', s.view, 'fog', 0, 0.4, 0.005, changed, parent);
         slider(panel, '影子', s.view, 'shadow', 0, 0.6, 0.01, changed, parent);
+        toggle(panel, '畫的時候顯示網格與座標（X）', s.view, 'grid', changed, parent);
         button(panel, '鏡頭回正', () => actions.resetView(), parent);
       } else if (tab === '景') {
         thumbs(

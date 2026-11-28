@@ -109,6 +109,17 @@
       #heat .num { font-variant-numeric: tabular-nums; min-width: 2.6em; text-align: left; letter-spacing: 0; }
       #heat.burst .fill { background: var(--hud); }
       #heat.burst .num { color: var(--hud); font-weight: 600; }
+      /* 網格旁的小字（座標、尺寸、軸的名字）：位置由 strokeGrid.ts 每一格擺 */
+      .grid-tag {
+        left: 0;
+        top: 0;
+        font: 10px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+        letter-spacing: 0.04em;
+        color: var(--hud-soft);
+        white-space: pre;
+        pointer-events: none;
+        font-variant-numeric: tabular-nums;
+      }
       /* 手勢的游標與鏡像小畫面：樣式在 src/input/handControls.ts */
 
       /* ---------- 觸控與窄螢幕（桌機 ≥ 900 px 不受影響；共用元件的部分在 src/ui/panels.css） ---------- */
