@@ -78,17 +78,17 @@ const FORMANT_GAIN = [1, 0.45, 0.12];
 
 /** 口簧：2 小節的固定動機（自己寫的），落在反拍之間；peak＝帶通掃到多高 */
 const HARP: { at: number; peak: number; vel: number }[] = [
-  { at: 1, peak: 1300, vel: 0.8 },
-  { at: 6, peak: 1000, vel: 0.6 },
-  { at: 7, peak: 1400, vel: 0.9 },
-  { at: 10, peak: 900, vel: 0.6 },
-  { at: 14, peak: 1200, vel: 0.8 },
-  { at: 17, peak: 1400, vel: 0.9 },
-  { at: 19, peak: 1000, vel: 0.6 },
-  { at: 22, peak: 1300, vel: 0.8 },
-  { at: 25, peak: 900, vel: 0.5 },
-  { at: 27, peak: 1200, vel: 0.7 },
-  { at: 30, peak: 1400, vel: 0.9 },
+  { at: 1, peak: 830, vel: 0.8 },
+  { at: 6, peak: 640, vel: 0.6 },
+  { at: 7, peak: 900, vel: 0.9 },
+  { at: 10, peak: 580, vel: 0.6 },
+  { at: 14, peak: 770, vel: 0.8 },
+  { at: 17, peak: 900, vel: 0.9 },
+  { at: 19, peak: 640, vel: 0.6 },
+  { at: 22, peak: 830, vel: 0.8 },
+  { at: 25, peak: 580, vel: 0.5 },
+  { at: 27, peak: 770, vel: 0.7 },
+  { at: 30, peak: 900, vel: 0.9 },
 ];
 
 /**
@@ -219,7 +219,7 @@ export function createExtras(env: {
 
   // ───── 口簧 ─────
   const hOsc = new Tone.PulseOscillator(mtof(38), 0.15);
-  const hBP = new Tone.Filter({ frequency: 400, type: 'bandpass', Q: 9 });
+  const hBP = new Tone.Filter({ frequency: 280, type: 'bandpass', Q: 9 });
   const hEnv = new Tone.Gain(0);
   hOsc.chain(hBP, hEnv, vol.harp);
   let harpStarted = false;
@@ -230,9 +230,9 @@ export function createExtras(env: {
     }
     const f = hBP.frequency;
     f.cancelScheduledValues(t);
-    f.setValueAtTime(400, t);
+    f.setValueAtTime(280, t);
     f.exponentialRampToValueAtTime(peak, t + 0.04);
-    f.exponentialRampToValueAtTime(600, t + 0.18);
+    f.exponentialRampToValueAtTime(380, t + 0.18);
     const e = hEnv.gain;
     e.cancelAndHoldAtTime(t);
     e.linearRampToValueAtTime(v, t + 0.004);

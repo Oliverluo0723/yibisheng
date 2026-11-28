@@ -443,8 +443,8 @@ async function buildGraph() {
   const sawLP = new Tone.Filter({ frequency: 550, type: 'lowpass', rolloff: -24 });
   for (const s of saws) s.connect(sawGain);
   sawGain.chain(sawLP, droneGate);
-  // 簧片感：同一組鋸齒另取 1.6 kHz 附近的泛音，持續的 1–3 kHz（不增加波峰）
-  const airBP = new Tone.Filter({ frequency: 1600, type: 'bandpass', Q: 0.8 });
+  // 簧片感：同一組鋸齒另取 1 kHz 附近的泛音（2026-11-28 從 1.6 kHz 調低），持續的 1–3 kHz（不增加波峰）
+  const airBP = new Tone.Filter({ frequency: 1000, type: 'bandpass', Q: 0.8 });
   const airVol = new Tone.Gain(AIR_VOL);
   sawGain.chain(airBP, airVol, droneGate);
   // 慢慢晃一點，不然太死

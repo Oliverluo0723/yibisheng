@@ -4,6 +4,7 @@
 // 所以可以用假的聲部測。
 import { mulberry32 } from '../../growth/rng';
 import type { GrowthEvent } from '../../growth/types';
+import type { Gesture } from '../../strokes/gesture';
 import type { StrokePoint } from '../../strokes/types';
 import { TreeChoir } from '../botanica/treeChoir';
 import type { PlantInfo, SoundEngine, WitherEvent } from '../engine';
@@ -45,6 +46,18 @@ export const SPRINKLE_DENSE: readonly number[] = [2, 14, 26];
 const SPRINKLE_FULL: readonly number[] = [...SPRINKLE_STEPS, ...SPRINKLE_DENSE].sort(
   (a, b) => a - b,
 );
+/**
+ * 人聲點綴每一格的小幅變調（半音），用試聽頁 z-extras.ts 的 SPRINKLE 裡的值。
+ * 用哪一片：這一格在 SPRINKLE_FULL 的第幾個（層 2、層 3 同一格同一片），後兩小節再往後挪 5 片，
+ * 所以 4 小節裡最多 10 片不同的（試聽頁是 4 小節 20 格）。
+ */
+export const SPRINKLE_SEMI: Readonly<Record<number, number>> = {
+  2: 3,
+  6: 0,
+  14: -5,
+  22: 2,
+  26: -2,
+};
 
 /** 枝斷的枯聲至少隔這麼久（ms）：一株全枯時幾十條枝擠在幾秒內斷 */
 const CRACK_GAP_MS = 1500;
@@ -74,6 +87,8 @@ export class RitualEngine implements SoundEngine {
   private lastCrackAt = Number.NEGATIVE_INFINITY;
   /** 喉音開著時最近一次 penMove 的時間；null = 收著 */
   private penAt: number | null = null;
+  /** 最近排的那一格（拍子回呼給的 AudioContext 秒、第幾格）：算「離下一個小節線還多久」用 */
+  private lastStep: { time: number; sixteenth: number } | null = null;
 
   constructor(
     private readonly params: RitualParams,
@@ -137,6 +152,45 @@ export class RitualEngine implements SoundEngine {
       this.seeds.set(info.id, seed);
     }
     this.machine.stroke(aliveBefore);
+  }
+
+  /**
+   * 安靜登記一株已經在畫面上的植物（從別的引擎切過來時，04 的設計 §4.1）：
+   * 加進合唱但不算一筆（不碰層的狀態機、不推熱度），所以光是切換不會從無聲出來。
+   * grown01＝長到幾成：點亮對應的格子（長完的株不會再送 onGrowth）；再照 wither01 熄格，
+   * 跟 onPlantWither 一樣，但枯到 1 只是不登記，不響枯聲（安靜）。
+   */
+  adoptPlant(id: number, seed: number, gesture: Gesture, grown01: number, wither01: number): void {
+    this.choir.add(id, seed, gesture, this.deps.now());
+    this.seeds.set(id, seed);
+    this.choir.grow(id, clamp01(grown01));
+    const w = clamp01(wither01);
+    if (w > 0 && this.choir.witherTo(id, w) === 'died') this.seeds.delete(id);
+  }
+
+  /**
+   * 拍手枯園（04 的設計 §4.5）：下一個小節線直接退到無聲，只剩風底。型不重抽；
+   * 下一筆照「無聲 → 層 1」的規則重新開始。樹聲不歸這裡管：照每株的枯度熄格。
+   */
+  fade(): void {
+    this.machine.fade();
+  }
+
+  /**
+   * 離下一個還沒排的小節線（fade() 生效的那一個）還有幾毫秒，照現在的速度、從聽得到的「現在」算。
+   * 拍子會提早排（Tone 的 lookAhead），所以剛好在小節線前一點點問，得到的是再下一個小節線。
+   * nowMs（跟 deps.now() 同一個時鐘，預設就是它）：問的是那個時間點離小節線多久，不會是負的。
+   * 拍子還沒走（還沒 start、還沒排過任何一格、dispose 之後）回一小節的長度（現在的速度）。
+   */
+  msToNextBar(nowMs?: number): number {
+    const barMs = (60000 / this.bpm) * 4;
+    const last = this.lastStep;
+    if (!last || !this.stopTick || !this.deps.clock.running) return barMs;
+    const stepSec = 60 / this.bpm / 4;
+    const barAt = last.time + (16 - last.sixteenth) * stepSec;
+    const later = nowMs === undefined ? 0 : nowMs - this.deps.now();
+    const ms = (barAt - this.deps.clock.now()) * 1000 - later;
+    return Number.isFinite(ms) ? Math.max(0, ms) : barMs;
   }
 
   /** 枝不直接出聲：點亮這株的格子，等拍子 */
@@ -208,6 +262,7 @@ export class RitualEngine implements SoundEngine {
   dispose(): void {
     this.stopTick?.();
     this.stopTick = null;
+    this.lastStep = null;
     this.penAt = null;
     this.deps.extras.throat(null);
     this.deps.output.dispose();
@@ -251,6 +306,7 @@ export class RitualEngine implements SoundEngine {
     if (this.penAt !== null && this.deps.now() - this.penAt > THROAT_TIMEOUT_MS) {
       this.closeThroat();
     }
+    this.lastStep = { time, sixteenth };
     const heat = this.heat();
     if (sixteenth === 0) this.onBar(time, heat);
     const p = this.params;
@@ -275,8 +331,11 @@ export class RitualEngine implements SoundEngine {
       if (i >= 0) extras.harp(time, i);
     }
     if (layer >= 2 && p.extras.sprinkle.enabled) {
-      const i = (layer === 3 ? SPRINKLE_FULL : SPRINKLE_STEPS).indexOf(at32);
-      if (i >= 0) extras.sprinkle(time, i);
+      const steps = layer === 3 ? SPRINKLE_FULL : SPRINKLE_STEPS;
+      if (steps.includes(at32)) {
+        const i = SPRINKLE_FULL.indexOf(at32) + SPRINKLE_FULL.length * ((bar >> 1) & 1);
+        extras.sprinkle(time, i, SPRINKLE_SEMI[at32] ?? 0);
+      }
     }
 
     // 樹聲不看層：樹活著就響。層 3 不打留白的折

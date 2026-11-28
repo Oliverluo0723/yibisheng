@@ -46,6 +46,8 @@ export class LayerMachine {
   private forced: Layer | null = null;
   /** 無聲時放開了一筆：下一個小節線進層 1；值＝要不要重抽型 */
   private entry: { redraw: boolean } | null = null;
+  /** fade() 了：下一個小節線直接退到無聲 */
+  private fading = false;
 
   constructor(
     private readonly rng: () => number,
@@ -62,9 +64,12 @@ export class LayerMachine {
     return this.pat;
   }
 
-  /** 放開一筆；aliveBefore＝這一筆之前畫面上還活著的樹數。無聲以外的層不看筆，只看熱度 */
+  /**
+   * 放開一筆；aliveBefore＝這一筆之前畫面上還活著的樹數。無聲以外的層不看筆，只看熱度。
+   * fade() 之後、小節線之前的那一筆也記著：退到無聲之後的下一個小節線進層 1。
+   */
   stroke(aliveBefore: number): void {
-    if (this.current !== 0 || this.entry) return;
+    if ((this.current !== 0 && !this.fading) || this.entry) return;
     // 畫面上還有樹時不重抽：換型就換速度，每株樹的節奏會全亂
     this.entry = { redraw: !this.settled || aliveBefore <= 0 };
   }
@@ -74,7 +79,11 @@ export class LayerMachine {
     const h = sane(heat);
     const prevLayer = this.current;
     const prevPat = this.pat;
-    if (this.forced !== null) this.forcedBar();
+    if (this.forced !== null) {
+      // 鎖層時不理 fade（鎖層是面板的設定）；解鎖之後也不補退
+      this.fading = false;
+      this.forcedBar();
+    } else if (this.fading) this.fadeBar();
     else this.ruledBar(h);
     if (this.current !== 0) this.entry = null;
     return {
@@ -93,6 +102,17 @@ export class LayerMachine {
     if (layer !== null) this.next = null;
   }
 
+  /**
+   * 拍手枯園（04 的設計 §4.5）：下一個小節線直接退到無聲，不等樂句、不一層一層退。
+   * 型不重抽；已經決定的換層作廢；無聲時還沒進層 1 的那一筆也取消。之後照常：下一筆從無聲出來。
+   */
+  fade(): void {
+    this.entry = null;
+    if (this.current === 0) return;
+    this.fading = true;
+    this.next = null;
+  }
+
   /** 'auto'＝從無聲出來時抽；固定值＝下一個樂句開頭換過去 */
   setPattern(choice: 'auto' | PatternId): void {
     this.choice = choice;
@@ -105,6 +125,7 @@ export class LayerMachine {
     this.next = null;
     this.settled = false;
     this.entry = null;
+    this.fading = false;
   }
 
   private ruledBar(h: number): void {
@@ -127,6 +148,13 @@ export class LayerMachine {
       return;
     }
     if (this.phrase === PHRASE_BARS - 1) this.next = this.decide(h);
+  }
+
+  private fadeBar(): void {
+    this.fading = false;
+    this.current = 0;
+    this.phrase = 0;
+    this.next = null;
   }
 
   private forcedBar(): void {

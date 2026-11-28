@@ -16,7 +16,7 @@ const STRING_VEL = 0.7;
 const STRING_DB = -14;
 const DRONE_BASE = 1;
 const DRONE_SEND = 0.12;
-/** 鋸齒的量；簧片感（鋸齒在 1.6 kHz 附近的泛音）補持續的 1–3 kHz，不增加波峰 */
+/** 鋸齒的量；簧片感（鋸齒在 1 kHz 附近的泛音，2026-11-28 從 1.6 kHz 調低）補持續的 1–3 kHz，不增加波峰 */
 const SAW_GAIN = 0.05;
 const AIR_VOL = 2;
 /** 低鳴開 0.6 秒、關 1.5 秒 */
@@ -25,7 +25,7 @@ const OFF_SEC = 1.5;
 
 /**
  * 低鳴（spec §6，移植 z.ts）：弦樂取樣過低通 700 Hz ＋ 兩支微走音的鋸齒（D3、A3）過會晃的低通
- * ＋ 同一組鋸齒的 1.6 kHz 簧片感，全部經過一個開關（gate）。弦樂素材沒載好時 bar() 安靜略過。
+ * ＋ 同一組鋸齒的 1 kHz 簧片感，全部經過一個開關（gate）。弦樂素材沒載好時 bar() 安靜略過。
  */
 export class Drone implements DroneVoice {
   private readonly gate = new Tone.Gain(0);
@@ -39,7 +39,7 @@ export class Drone implements DroneVoice {
   private readonly sawLP = new Tone.Filter({ frequency: 550, type: 'lowpass', rolloff: -24 });
   // 慢慢晃一點，不然太死
   private readonly sawLfo = new Tone.LFO({ frequency: 0.07, min: 420, max: 700 });
-  private readonly airBP = new Tone.Filter({ frequency: 1600, type: 'bandpass', Q: 0.8 });
+  private readonly airBP = new Tone.Filter({ frequency: 1000, type: 'bandpass', Q: 0.8 });
   private readonly airVol = new Tone.Gain(AIR_VOL);
   private sampler: Tone.Sampler | null = null;
   private disposed = false;

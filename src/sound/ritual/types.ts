@@ -85,11 +85,14 @@ export interface ExtraVoices {
   breath(at: number, phase: 0 | 1 | 'off', barSec: number): void;
   /** 0..1＝母音張開多少；null＝放開 */
   throat(open: number | null): void;
-  sprinkle(at: number, index: number): void;
+  /** index＝用第幾片（點綴的片段輪流用）；semi＝這一下變調幾個半音 */
+  sprinkle(at: number, index: number, semi: number): void;
 }
 
 export interface RitualClock {
   readonly running: boolean;
+  /** 聽得到的「現在」（AudioContext 的秒，跟拍子回呼給的 time 同一個時鐘） */
+  now(): number;
   start(bpm: number): void;
   setBpm(bpm: number, at: number): void;
   /** 每個十六分音符：time＝AudioContext 秒、sixteenth 0..15、bar 從 0 數。回傳取消訂閱 */

@@ -12,6 +12,11 @@ export class Clock implements RitualClock {
     return this.started;
   }
 
+  /** 聽得到的「現在」：AudioContext 的 currentTime（不含 lookAhead；拍子回呼給的 time 比它晚） */
+  now(): number {
+    return Tone.getContext().currentTime;
+  }
+
   start(bpm: number): void {
     if (this.started) return;
     this.started = true;

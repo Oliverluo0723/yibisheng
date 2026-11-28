@@ -11,10 +11,12 @@ import { Hits } from './audio/hits';
 import { SliceBank, Trees } from './audio/trees';
 import { RitualEngine } from './engine';
 import type { RitualParams } from './params';
+import { VoiceBank, type VoiceSource } from './voice/source';
 
 export { SliceBank } from './audio/trees';
 export { RitualEngine } from './engine';
 export { freshRitualParams, type RitualParams } from './params';
+export { VoiceBank, type VoiceSlot, type VoiceSource } from './voice/source';
 
 /** 先載風底（無聲時唯一的聲音），再載低鳴的弦樂。樹聲的切片另外由 SliceBank 直接用檔名載 */
 const LOAD_ORDER: readonly SampleRole[] = ['bed', 'ostr'];
@@ -28,6 +30,12 @@ export type RitualOpts = {
   loader?: Loader;
   /** 樹聲的切片：同上，離線時傳進已經 load() 完的那一份 */
   slices?: SliceBank;
+  /**
+   * 人聲的五格（樹聲「人」、人聲點綴用）。沒給＝新建一個 VoiceBank：試聽頁錄過的優先、沒有用預設 CC0 素材，
+   * 在 output.start() 時開始載、不等（載好之前那兩個聲音安靜略過）；離線算圖時不自己載。
+   * null＝不要人聲。離線驗收頁要用就傳進已經 load() 完的那一份。
+   */
+  voices?: VoiceSource | null;
   /** 毫秒（預設 performance.now()）：熱度、枯聲的間隔、喉音的逾時 */
   now?: () => number;
   seed?: number;
@@ -46,6 +54,7 @@ type Graph = {
 export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}): RitualEngine {
   const loader = opts.loader ?? new Loader();
   const slices = opts.slices ?? new SliceBank();
+  const voices = opts.voices === undefined ? new VoiceBank() : opts.voices;
   // Tone 的節點要等 AudioContext 起來才建（瀏覽器規定使用者互動後才能出聲），
   // 所以聲部用延遲建立的代理包起來：output.start() 之前的呼叫都是 no-op。
   let g: Graph | null = null;
@@ -57,8 +66,8 @@ export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}):
       hits: new Hits(bus),
       drone: new Drone(bus, loader),
       bed: new Bed(bus, loader),
-      trees: new Trees(bus, slices),
-      extras: new Extras(bus),
+      trees: new Trees(bus, slices, voices),
+      extras: new Extras(bus, voices),
     };
   };
   return new RitualEngine(params, {
@@ -84,13 +93,14 @@ export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}):
       crack: (at) => g?.extras.crack(at),
       breath: (at, phase, barSec) => g?.extras.breath(at, phase, barSec),
       throat: (open) => g?.extras.throat(open),
-      sprinkle: (at, i) => g?.extras.sprinkle(at, i),
+      sprinkle: (at, i, semi) => g?.extras.sprinkle(at, i, semi),
     },
     // engine.start() 先 await output.start()（會 build）才 start 與註冊，所以 clock 已經在
     clock: {
       get running() {
         return g?.clock.running ?? false;
       },
+      now: () => g?.clock.now() ?? Tone.getContext().currentTime,
       start: (bpm) => g?.clock.start(bpm),
       setBpm: (bpm, at) => g?.clock.setBpm(bpm, at),
       everySixteenth: (fn) => (g ? g.clock.everySixteenth(fn) : () => {}),
@@ -106,6 +116,8 @@ export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}):
         // 不等：合成的聲部（重擊、反拍、鋸齒低鳴、特別聲音）立刻能響，用到素材的載好之前安靜略過
         void loader.loadAll(LOAD_ORDER);
         void graph.trees.load();
+        // 人聲：離線算圖不自己載（要用就傳進載好的），免得算圖途中才載好、結果不固定
+        if (voices && !Tone.getContext().isOffline) void voices.load();
       },
       setVolume: (v) => g?.bus.setVolume(v),
       setLowpass: (hz) => g?.bus.setLowpass(hz),

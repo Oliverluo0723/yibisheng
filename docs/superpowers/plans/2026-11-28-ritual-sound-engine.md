@@ -470,7 +470,7 @@ test('range 超出 0..1 會夾住', () =>
   - 暗鐘：`playbackRate` 0.5 不變調，挑最接近的切片，同樣近的用 `treeId + 計數` 輪流；音色量 0.42、送殘響 0.5。
   - 人：這一輪沒有素材，直接 return。
   - 全部進一個「明暗」低通（−12 dB/oct）→ `bus.channel('trees')`；每個音一個 `Tone.Panner`。
-- `extras.ts` ← `z-extras.ts` 的喉音、暗鑼、口簧、吸入、枯聲、呼吸，各接自己的 `bus.channel(name)`。呼吸只做噪音版（錄音版不搬）。`sprinkle` 直接 return。口簧的 `index` 對到帶通峰值（照 z-extras 的動機，900–1400 Hz）。
+- `extras.ts` ← `z-extras.ts` 的喉音、暗鑼、口簧、吸入、枯聲、呼吸，各接自己的 `bus.channel(name)`。呼吸只做噪音版（錄音版不搬）。`sprinkle` 直接 return。口簧的 `index` 對到帶通峰值（照 z-extras 的動機，原本 900–1400 Hz，2026-11-28 調低成 580–900 Hz）。
   - z-extras 的喉音由畫面上的指標事件驅動；這裡改成 `throat(open | null)`：`open` 是數字就開門（起 80 ms）並把母音內插到那個位置，`null` 收掉（400 ms）；音高固定 D2。
 
 - [ ] **Step 1: 寫 `slices.ts`、`trees.ts`、`extras.ts`，接進 `index.ts`**

@@ -3,7 +3,7 @@ import type { GrowthEvent } from '../../growth/types';
 import type { Gesture } from '../../strokes/gesture';
 import { makeTreeVoice } from '../botanica/treeVoice';
 import type { WitherEvent } from '../engine';
-import { HARP_STEPS, type RitualDeps, RitualEngine } from './engine';
+import { HARP_STEPS, type RitualDeps, RitualEngine, SPRINKLE_SEMI } from './engine';
 import { freshRitualParams, type RitualParams } from './params';
 import { PENTA } from './scale';
 import type { MixName, TreeNoteOpts, TreeTimbre } from './types';
@@ -21,7 +21,7 @@ const fake = (seed = 7) => {
   const gongs: At[] = [];
   const harps: (At & { index: number })[] = [];
   const inhales: (At & { beatSec: number })[] = [];
-  const sprinkles: (At & { index: number })[] = [];
+  const sprinkles: (At & { index: number; semi: number })[] = [];
   const breaths: (0 | 1 | 'off')[] = [];
   const barSecs: number[] = [];
   const throats: (number | null)[] = [];
@@ -38,6 +38,10 @@ const fake = (seed = 7) => {
   let time = 0;
   let ms = 0;
   let barNo = 0;
+  /** 下一格是這一小節的第幾格（runSteps 可以停在小節中間） */
+  let stepNo = 0;
+  /** 拍子回呼比聲音早多久（秒）：真的 Transport 會提早排（lookAhead） */
+  let lag = 0;
   let cur: At = { bar: -1, s: -1 };
   let tick: ((time: number, s: number, bar: number) => void) | null = null;
   const deps: RitualDeps = {
@@ -64,12 +68,14 @@ const fake = (seed = 7) => {
         barSecs.push(barSec);
       },
       throat: (open) => throats.push(open),
-      sprinkle: (_at, index) => sprinkles.push({ ...cur, index }),
+      sprinkle: (_at, index, semi) => sprinkles.push({ ...cur, index, semi }),
     },
     clock: {
       get running() {
         return bpm > 0;
       },
+      // 回呼給的 time 是下一格的時間；聽得到的「現在」比它早 lag 秒
+      now: () => time - lag,
       start: (b) => {
         starts.push(b);
         bpm = b;
@@ -97,19 +103,24 @@ const fake = (seed = 7) => {
     now: () => ms,
     seed,
   };
-  /** 逐格呼叫拍子回呼 n 小節；時間照當下的 bpm 累加（換速度從下一格起算） */
-  const runBars = (n: number) => {
-    for (let b = 0; b < n; b++, barNo++) {
-      for (let s = 0; s < 16; s++) {
-        cur = { bar: barNo, s };
-        tick?.(time, s, barNo);
-        const step = 60 / (bpm || 100) / 4;
-        time += step;
-        ms += step * 1000;
+  /** 逐格呼叫拍子回呼 n 格；時間照當下的 bpm 累加（換速度從下一格起算） */
+  const runSteps = (n: number) => {
+    for (let k = 0; k < n; k++) {
+      cur = { bar: barNo, s: stepNo };
+      tick?.(time, stepNo, barNo);
+      const step = 60 / (bpm || 100) / 4;
+      time += step;
+      ms += step * 1000;
+      stepNo++;
+      if (stepNo === 16) {
+        stepNo = 0;
+        barNo++;
       }
     }
     cur = { bar: -1, s: -1 };
   };
+  /** 逐格呼叫拍子回呼 n 小節 */
+  const runBars = (n: number) => runSteps(16 * n);
   return {
     calls,
     lows,
@@ -133,8 +144,12 @@ const fake = (seed = 7) => {
     tones,
     deps,
     runBars,
+    runSteps,
     advance: (dms: number) => {
       ms += dms;
+    },
+    setLag: (sec: number) => {
+      lag = sec;
     },
     get subscribed() {
       return tick !== null;
@@ -560,6 +575,12 @@ test('人聲點綴只在層 2 以上', async () => {
   e.applyParams();
   f.runBars(2);
   expect(f.sprinkles.slice(2).map((x) => (x.bar & 1) * 16 + x.s)).toEqual([2, 6, 14, 22, 26]);
+  // 同一格不管層 2、層 3 都是同一片、同一個變調；四小節裡前兩小節與後兩小節用不同的片
+  const at = (x: (typeof f.sprinkles)[number]) => (x.bar & 1) * 16 + x.s;
+  for (const x of f.sprinkles) expect(x.semi).toBe(SPRINKLE_SEMI[at(x)]);
+  expect(f.sprinkles.map((x) => x.index)).toEqual([6, 8, 0, 1, 2, 3, 4]);
+  f.runBars(2);
+  expect(f.sprinkles.slice(7).map((x) => x.index)).toEqual([5, 6, 7, 8, 9]);
 });
 
 test('喉音：penMove 張開、penUp 收掉、250 ms 沒動自己收', async () => {
@@ -653,4 +674,181 @@ test('dispose 取消拍子、收掉喉音、關掉輸出', async () => {
   expect(f.subscribed).toBe(false);
   expect(f.throats.at(-1)).toBe(null);
   expect(f.calls).toContain('output.dispose');
+});
+
+test('fade：下一個小節線退到無聲，只剩風底；樹照樣響，型不重抽', async () => {
+  const { f, e } = await started();
+  e.setHeat(0.9);
+  e.onPlantStart(7, '押花樹', info(1));
+  f.runBars(12);
+  expect(e.layer).toBe(3);
+  const pattern = e.pattern;
+  f.runSteps(5);
+  e.fade();
+  f.runSteps(11);
+  // 這一小節照常響完
+  expect(f.lows.filter((h) => h.bar === 12).length).toBeGreaterThan(0);
+  const lows = f.lows.length;
+  const backbeats = f.backbeats.length;
+  const notes = f.notes.length;
+  f.runBars(4);
+  expect(e.layer).toBe(0);
+  expect(e.pattern).toBe(pattern);
+  expect([f.lows.length, f.backbeats.length]).toEqual([lows, backbeats]);
+  expect(f.droneOn).toEqual([true, false]);
+  expect(f.breaths.at(-1)).toBe('off');
+  expect(f.notes.length).toBeGreaterThan(notes);
+  // 熱度還是 0.9 也不會自己出來；下一筆才從無聲進層 1
+  e.onPlantStart(8, '押花樹', info(2));
+  f.runBars(1);
+  expect(e.layer).toBe(1);
+  expect(f.droneOn).toEqual([true, false, true]);
+});
+
+test('adoptPlant：安靜登記，不算一筆、不推熱度', async () => {
+  const { f, e } = await started();
+  e.adoptPlant(1, 7, gesture(), 1, 0);
+  e.adoptPlant(2, 8, gesture(0.5), 0.4, 0);
+  expect(e.heat()).toBe(0);
+  f.runBars(4);
+  expect(e.layer).toBe(0);
+  expect(f.lows).toEqual([]);
+  expect(new Set(f.notes.map((n) => n.treeId))).toEqual(new Set([1, 2]));
+  // 下一筆才從無聲出來
+  e.onPlantStart(9, '押花樹', info(3));
+  f.runBars(1);
+  expect(e.layer).toBe(1);
+});
+
+test('adoptPlant：格子補到長到的程度，等於放開後一路長到那裡', async () => {
+  const grownTo = async (grown: number) => {
+    const a = await started();
+    // energy 0.8 的株容量 9 格（0.2 的只有 3 格，長一半就滿了）
+    a.e.adoptPlant(1, 7, gesture(0.8), grown, 0);
+    a.f.runBars(2);
+    const b = await started();
+    b.e.onPlantStart(7, '押花樹', info(1, 0.8));
+    b.e.onGrowth(branch(grown), '押花樹', 1);
+    b.f.runBars(2);
+    const key = (n: Note) => [n.bar, n.s, n.midi];
+    expect(a.f.notes.map(key)).toEqual(b.f.notes.map(key));
+    return a.f.notes.length;
+  };
+  const none = await grownTo(0);
+  const half = await grownTo(0.5);
+  const full = await grownTo(1);
+  expect(none).toBe(4); // 出生的兩格 × 2 小節
+  expect(half).toBeGreaterThan(none);
+  expect(full).toBeGreaterThan(half);
+});
+
+test('adoptPlant：照枯度熄格；枯到 1 不登記、也不響枯聲', async () => {
+  const { f, e } = await started(
+    params((p) => {
+      p.extras.crack.enabled = true;
+    }),
+  );
+  e.adoptPlant(1, 7, gesture(), 1, 0.5);
+  f.runBars(2);
+  const half = f.notes.length;
+  const full = await started();
+  full.e.adoptPlant(1, 7, gesture(), 1, 0);
+  full.f.runBars(2);
+  expect(half).toBeGreaterThan(0);
+  expect(half).toBeLessThan(full.f.notes.length);
+  e.adoptPlant(2, 8, gesture(), 1, 1);
+  const n = f.notes.length;
+  f.runBars(2);
+  expect(f.notes.filter((x) => x.treeId === 2)).toEqual([]);
+  expect(f.notes.length).toBeGreaterThan(n);
+  expect(f.cracks).toEqual([]);
+  // 登記過的照常枯：到 1 響枯聲、不再響
+  e.onPlantWither(1, 1);
+  expect(f.cracks).toHaveLength(1);
+  const m = f.notes.length;
+  f.runBars(2);
+  expect(f.notes.length).toBe(m);
+});
+
+test('adoptPlant：亂給的進度夾在 0..1', async () => {
+  const { f, e } = await started();
+  e.adoptPlant(1, 7, gesture(), Number.NaN, Number.NaN);
+  e.adoptPlant(2, 8, gesture(), 5, -1);
+  f.runBars(4);
+  expect(new Set(f.notes.map((n) => n.treeId))).toEqual(new Set([1, 2]));
+});
+
+test('msToNextBar：拍子還沒走回一小節的長度', async () => {
+  const f = fake();
+  const e = new RitualEngine(params(), f.deps);
+  expect(e.msToNextBar()).toBeCloseTo(2400, 6);
+  await e.start();
+  expect(e.msToNextBar()).toBeCloseTo(2400, 6);
+});
+
+test('msToNextBar：滾 100 bpm 一格 150 ms，算到還沒排的那個小節線', async () => {
+  const { f, e } = await started(
+    params((p) => {
+      p.pattern = 'roll';
+    }),
+  );
+  f.runSteps(16 + 4); // 第 1 小節排到第 3 格
+  expect(e.msToNextBar()).toBeCloseTo(12 * 150, 6);
+  // 回呼比聲音早 0.1 秒：離聽得到的小節線還多 100 ms
+  f.setLag(0.1);
+  expect(e.msToNextBar()).toBeCloseTo(12 * 150 + 100, 6);
+  // 小節線那一格已經排了：fade 要等到再下一個小節線
+  f.setLag(0);
+  f.runSteps(12);
+  expect(e.msToNextBar()).toBeCloseTo(0, 6);
+  f.runSteps(1);
+  expect(e.msToNextBar()).toBeCloseTo(15 * 150, 6);
+});
+
+test('msToNextBar：沉 80 bpm 一格 187.5 ms', async () => {
+  const { f, e } = await started(
+    params((p) => {
+      p.pattern = 'sink';
+      p.forceLayer = 2;
+    }),
+  );
+  f.runSteps(16 + 4);
+  expect(e.bpm).toBe(80);
+  expect(e.msToNextBar()).toBeCloseTo(12 * 187.5, 6);
+});
+
+test('msToNextBar：fade 在它說的那個小節線生效', async () => {
+  const { f, e } = await started();
+  e.setHeat(0.9);
+  e.onPlantStart(1);
+  f.runBars(5);
+  f.runSteps(7);
+  f.setLag(0.1);
+  const ms = e.msToNextBar();
+  e.fade();
+  // 往前走 ms 毫秒（聽得到的時間），剛好到小節線：之前的格子都還是層 2
+  const stepMs = 60000 / e.bpm / 4;
+  f.runSteps(Math.round((ms - 100) / stepMs));
+  expect(e.layer).toBe(2);
+  f.runSteps(1);
+  expect(e.layer).toBe(0);
+});
+
+test('msToNextBar：nowMs 給晚一點的時間就少一點；不會是負的；dispose 之後回一小節', async () => {
+  const { f, e } = await started(
+    params((p) => {
+      p.pattern = 'roll';
+    }),
+  );
+  f.runSteps(4);
+  const now = f.deps.now();
+  expect(e.msToNextBar()).toBeCloseTo(12 * 150, 6);
+  expect(e.msToNextBar(now)).toBeCloseTo(12 * 150, 6);
+  expect(e.msToNextBar(now + 500)).toBeCloseTo(12 * 150 - 500, 6);
+  expect(e.msToNextBar(now + 5000)).toBe(0);
+  f.setLag(-10);
+  expect(e.msToNextBar()).toBe(0);
+  f.setLag(0);
+  e.dispose();
+  expect(e.msToNextBar()).toBeCloseTo(2400, 6);
 });

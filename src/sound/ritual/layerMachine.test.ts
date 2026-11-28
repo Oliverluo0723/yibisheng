@@ -176,3 +176,71 @@ test('reset', () => {
 
 test('預設門檻', () =>
   expect(defaultLayerOpts).toEqual({ l2: 0.3, l3: 0.6, margin: 0.1, floor: 0.05 }));
+
+test('fade：下一個小節線直接退到無聲，型不重抽', () => {
+  const m = new LayerMachine(seq(0.7, 0.2));
+  climb(m, 3);
+  expect(m.pattern).toBe('sink');
+  run(m, 1, 0.9); // 停在樂句中間
+  m.fade();
+  expect(m.layer).toBe(3); // 小節線之前不變
+  expect(m.bar(0.9)).toMatchObject({
+    layer: 0,
+    phraseBar: 0,
+    changed: true,
+    pending: null,
+    pattern: 'sink',
+    patternChanged: false,
+  });
+  // 熱度還很高也留在無聲：要下一筆才出來
+  expect(layers(run(m, 6, 0.9))).toEqual([0, 0, 0, 0, 0, 0]);
+});
+
+test('fade 之後下一筆照「無聲 → 層 1」：還有樹不重抽、沒有樹重抽', () => {
+  const m = new LayerMachine(seq(0.7, 0.2));
+  climb(m, 2);
+  m.fade();
+  m.bar(0.9);
+  m.stroke(2);
+  expect(m.bar(0.9)).toMatchObject({ layer: 1, pattern: 'sink', patternChanged: false });
+  m.fade();
+  m.bar(0.9);
+  m.stroke(0);
+  expect(m.bar(0.9)).toMatchObject({ layer: 1, pattern: 'roll', patternChanged: true });
+});
+
+test('fade 在換層的決定之後：決定作廢', () => {
+  const m = new LayerMachine(() => 0.2);
+  climb(m, 1);
+  const rs = run(m, 3, 0.9);
+  expect(rs[2]?.pending).toBe(2);
+  m.fade();
+  expect(m.bar(0.9)).toMatchObject({ layer: 0, pending: null });
+  expect(m.bar(0.9).layer).toBe(0);
+});
+
+test('fade：無聲時取消還沒進層 1 的那一筆', () => {
+  const m = new LayerMachine(() => 0.2);
+  m.stroke(0);
+  m.fade();
+  expect(layers(run(m, 3, 0.9))).toEqual([0, 0, 0]);
+});
+
+test('fade 之後、小節線之前的那一筆記著：退到無聲後下一個小節線進層 1', () => {
+  const m = new LayerMachine(() => 0.2);
+  climb(m, 2);
+  m.fade();
+  m.stroke(1);
+  expect(m.bar(0.9)).toMatchObject({ layer: 0, changed: true });
+  expect(m.bar(0.9)).toMatchObject({ layer: 1, changed: true });
+});
+
+test('fade：鎖層時不理（那是面板的設定），解鎖後也不會補退', () => {
+  const m = new LayerMachine(() => 0.2);
+  m.force(3);
+  m.bar(0);
+  m.fade();
+  expect(m.bar(0).layer).toBe(3);
+  m.force(null);
+  expect(m.bar(0.9).layer).toBe(3);
+});

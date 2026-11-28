@@ -3,8 +3,11 @@ import { mulberry32 } from '../../../growth/rng';
 import type { ExtraName } from '../params';
 import { mtof } from '../scale';
 import type { ExtraVoices } from '../types';
+import { sprinkleChops } from '../voice/pick';
+import type { VoiceSource } from '../voice/source';
 import type { RitualBus } from './bus';
 import { disposeOnEnd } from './oneShot';
+import { toneBuffer } from './voiceBuf';
 
 /** 各自的基準音量（面板的音量是倍率，乘在 bus.channel 上）。照試聽頁 z-extras.ts */
 const BASE: Record<ExtraName, number> = {
@@ -42,27 +45,30 @@ const GONG = [
   { r: 4.53, a: 0.12, d: 2.5 },
 ];
 const GONG_SEND = 0.6;
+/** 人聲點綴送房間的量（試聽頁） */
+const SPRINKLE_SEND = 0.25;
 
 /**
  * 口簧：試聽頁 2 小節動機的 11 個音（帶通掃到多高、力度），照順序。引擎的 HARP_STEPS 也是 11 格，
  * 格子不同（避開拍點），用第幾個音（index）對應。
  */
 const HARP: readonly { peak: number; vel: number }[] = [
-  { peak: 1300, vel: 0.8 },
-  { peak: 1000, vel: 0.6 },
-  { peak: 1400, vel: 0.9 },
-  { peak: 900, vel: 0.6 },
-  { peak: 1200, vel: 0.8 },
-  { peak: 1400, vel: 0.9 },
-  { peak: 1000, vel: 0.6 },
-  { peak: 1300, vel: 0.8 },
-  { peak: 900, vel: 0.5 },
-  { peak: 1200, vel: 0.7 },
-  { peak: 1400, vel: 0.9 },
+  { peak: 830, vel: 0.8 },
+  { peak: 640, vel: 0.6 },
+  { peak: 900, vel: 0.9 },
+  { peak: 580, vel: 0.6 },
+  { peak: 770, vel: 0.8 },
+  { peak: 900, vel: 0.9 },
+  { peak: 640, vel: 0.6 },
+  { peak: 830, vel: 0.8 },
+  { peak: 580, vel: 0.5 },
+  { peak: 770, vel: 0.7 },
+  { peak: 900, vel: 0.9 },
 ];
 
 /**
- * 六個特別聲音（spec §8，移植 z-extras.ts），各接自己的 bus.channel(name)，全部是合成的、不依賴素材。
+ * 七個特別聲音（spec §8，移植 z-extras.ts），各接自己的 bus.channel(name)。人聲點綴用人聲的第 4、5 格
+ * （voices，沒有就不出聲），其他六個是合成的、不依賴素材。
  * 時間：拍子給的 at 原樣用；喉音與沒給 at 的枯聲是 UI 事件或逾時檢查直接叫的，用 Tone.now()。
  * 持續的音源（喉音、口簧、吸入、呼吸）建好就一直開著，靠包絡出聲。
  */
@@ -83,7 +89,7 @@ export class Extras implements ExtraVoices {
   );
 
   // 口簧
-  private readonly hBP = this.keep(new Tone.Filter({ frequency: 400, type: 'bandpass', Q: 9 }));
+  private readonly hBP = this.keep(new Tone.Filter({ frequency: 280, type: 'bandpass', Q: 9 }));
   private readonly hEnv = this.keep(new Tone.Gain(0));
 
   // 吸入
@@ -107,7 +113,10 @@ export class Extras implements ExtraVoices {
   private readonly bBP = this.keep(new Tone.Filter({ frequency: 700, type: 'bandpass', Q: 0.7 }));
   private readonly bEnv = this.keep(new Tone.Gain(0));
 
-  constructor(bus: RitualBus) {
+  constructor(
+    bus: RitualBus,
+    private readonly voices: VoiceSource | null = null,
+  ) {
     this.base = Object.fromEntries(
       (Object.keys(BASE) as ExtraName[]).map((n) => [
         n,
@@ -168,6 +177,9 @@ export class Extras implements ExtraVoices {
     const bNoise = this.keep(new Tone.Noise('pink'));
     bNoise.chain(this.bBP, this.bEnv, this.base.breath);
     bNoise.start();
+
+    // ───── 人聲點綴：每一下一個音源直接接進來，另送房間 ─────
+    this.base.sprinkle.chain(this.keep(new Tone.Gain(SPRINKLE_SEND)), bus.send('sprinkle'));
   }
 
   private keep<T extends { dispose(): unknown }>(n: T): T {
@@ -222,16 +234,16 @@ export class Extras implements ExtraVoices {
     }
   }
 
-  /** 帶通掃 400 → 峰值 → 600 Hz；index＝動機裡第幾個音 */
+  /** 帶通掃 280 → 峰值（580–900）→ 380 Hz；index＝動機裡第幾個音。2026-11-28 使用者要低一點：原本 400 → 900–1400 → 600 */
   harp(at: number, index: number): void {
     const h = HARP[((Math.trunc(index) % HARP.length) + HARP.length) % HARP.length];
     if (!h) return;
     const t = at;
     const f = this.hBP.frequency;
     f.cancelScheduledValues(t);
-    f.setValueAtTime(400, t);
+    f.setValueAtTime(280, t);
     f.exponentialRampToValueAtTime(h.peak, t + 0.04);
-    f.exponentialRampToValueAtTime(600, t + 0.18);
+    f.exponentialRampToValueAtTime(380, t + 0.18);
     const e = this.hEnv.gain;
     e.cancelAndHoldAtTime(t);
     e.linearRampToValueAtTime(h.vel, t + 0.004);
@@ -301,8 +313,26 @@ export class Extras implements ExtraVoices {
     f.exponentialRampToValueAtTime(inhaling ? 1000 : 600, end);
   }
 
-  /** 人聲點綴：這一輪沒有素材，不出聲 */
-  sprinkle(_at: number, _index: number): void {}
+  /**
+   * 人聲點綴（移植 z-extras.ts 的 sprinkle）：第 4、5 格切出來的片段輪流用（index），
+   * 變調 semi 個半音（片段跟著變短）。兩格都沒有就不出聲。
+   */
+  sprinkle(at: number, index: number, semi: number): void {
+    const chops = sprinkleChops([this.voices?.get(3) ?? null, this.voices?.get(4) ?? null]);
+    if (chops.length === 0) return;
+    const i = ((Math.trunc(index) % chops.length) + chops.length) % chops.length;
+    const c = chops[i];
+    if (!c) return;
+    const rate = 2 ** ((Number.isFinite(semi) ? semi : 0) / 12);
+    const src = new Tone.ToneBufferSource({
+      url: toneBuffer(c.slot.buffer),
+      playbackRate: rate,
+      fadeIn: 0.003,
+      fadeOut: 0.02,
+    }).connect(this.base.sprinkle);
+    disposeOnEnd(src);
+    src.start(at, c.off, c.dur / rate);
+  }
 
   dispose(): void {
     for (const n of this.nodes) n.dispose();
