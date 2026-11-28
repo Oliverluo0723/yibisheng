@@ -139,6 +139,14 @@ export type Actions = {
   toggleHand(): void;
   /** 開始／停止錄影；null＝這個瀏覽器不能錄，不放按鈕 */
   record: (() => void) | null;
+  /** 重播選單：重播、重播並錄成 mp4、存成檔案、打開檔案、停止重播；null＝不放按鈕 */
+  replayMenu: {
+    replay(): void;
+    replayMp4(): void;
+    save(): void;
+    open(): void;
+    stop(): void;
+  } | null;
 };
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
@@ -678,17 +686,65 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     recordBtn.title = RECORD_TITLE;
     recordBtn.onclick = () => record();
   }
+  // 重播：錄影後面的一顆，點開小選單（樣式跟底部橫列的 ui-pop 同一種）
+  const menu = actions.replayMenu;
+  let replaying = false;
+  const replayBtn = menu ? el('button', 'ui-dock-btn ui-action', '重播') : null;
+  const replayPop = el('div', 'ui-pop');
+  replayPop.hidden = true;
+  replayPop.style.width = 'auto';
+  replayPop.style.display = 'flex';
+  replayPop.style.flexDirection = 'column';
+  replayPop.style.gap = '6px';
+  if (replayBtn && menu) {
+    for (const [label, fn] of [
+      ['重播', menu.replay],
+      ['重播並錄成 mp4', menu.replayMp4],
+      ['存成檔案', menu.save],
+      ['打開檔案', menu.open],
+    ] as const) {
+      const b = el('button', 'ui-dock-btn ui-action', label);
+      b.style.width = '100%';
+      b.onclick = () => {
+        replayPop.hidden = true;
+        fn();
+      };
+      replayPop.append(b);
+    }
+    replayBtn.title = '重播這一場、存成檔案、打開別場的檔案';
+    replayBtn.onclick = () => {
+      if (replaying) {
+        menu.stop();
+        return;
+      }
+      replayPop.hidden = !replayPop.hidden;
+      if (!replayPop.hidden) {
+        const r = replayBtn.getBoundingClientRect();
+        replayPop.style.left = `${r.left}px`;
+        replayPop.style.top = `${r.bottom + 8}px`;
+      }
+    };
+    document.body.append(replayPop);
+    window.addEventListener('pointerdown', (ev) => {
+      const t = ev.target as Node;
+      if (!replayPop.hidden && !replayPop.contains(t) && !replayBtn.contains(t))
+        replayPop.hidden = true;
+    });
+  }
   for (const [label, key, fn] of [
     ['復原', 'Z', actions.undo],
     ['存圖', 'S', actions.save],
-    ['清空', 'C', actions.clear],
+    ['清空', 'C　清空會開始新的一場；還沒存的這一場就沒了', actions.clear],
     ['全枯', 'K　在場的每一株幾秒內枯完（開著「手」也可以拍手）；不能復原', actions.witherAll],
   ] as const) {
     const b = el('button', 'ui-dock-btn ui-action', label);
     b.title = key;
     b.onclick = () => fn();
     top.append(b);
-    if (label === '存圖' && recordBtn) top.append(recordBtn);
+    if (label === '存圖') {
+      if (recordBtn) top.append(recordBtn);
+      if (replayBtn) top.append(replayBtn);
+    }
   }
   if (installFullscreen()) {
     const b = el('button', 'ui-dock-btn ui-action', FULLSCREEN_LABEL);
@@ -848,6 +904,14 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       if (!recordBtn) return;
       recordBtn.textContent = elapsedMs === null ? '錄影' : `停止 ${formatElapsed(elapsedMs)}`;
       recordBtn.classList.toggle('on', elapsedMs !== null);
+    },
+    /** 重播中：按鈕變「停止重播」，點它就停；否則是「重播」，點開選單 */
+    setReplaying(on: boolean) {
+      replaying = on;
+      if (!replayBtn) return;
+      replayBtn.textContent = on ? '停止重播' : '重播';
+      replayBtn.classList.toggle('on', on);
+      if (on) replayPop.hidden = true;
     },
     /** 每一格：更新「效」分頁上的聲音量表（不在那一頁時沒事做） */
     levels(l: SoundLevels) {

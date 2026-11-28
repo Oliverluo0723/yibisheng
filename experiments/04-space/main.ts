@@ -44,9 +44,10 @@ import { applyPerformPreset, defaultPen, defaultState } from './defaults';
 import { updateDeform } from './deform';
 import { Effects, followGain } from './effects';
 import { BG_SOLID, createUI, SPECIES, type State } from './panel';
-import type { StrokeStart } from './performance';
+import { PerformanceRecorder, type StrokeStart } from './performance';
 import { type LeafTex, makeLeafTextures, PlantView } from './plantView';
 import { recordStatus, recordToggle, sameView, takesRecordKey, type ViewSize } from './recordUi';
+import { groupsOf } from './replay';
 import { heatLabel, soundKind, witherLeadMs } from './soundMode';
 import { SoundProbe } from './soundProbe';
 import { GrassView, type Grower, LILY_RED, LilacView, LilyView, StockView } from './species';
@@ -327,8 +328,9 @@ type StrokeScene = {
   samples: GestureSample[];
 };
 const strokes = new Map<number, StrokeScene>();
-/** 下一筆的編號 */
-let nextStrokeNo = 1;
+/** 現場的記錄器：現場做的每件事都記一筆（下筆、線段、設定、鏡頭…），可以存成檔重播 */
+const recorder = new PerformanceRecorder();
+recorder.reset(groupsOf(state, ui.palette));
 /** 每一筆：畫出來的主莖（PlantView）+ 放開後長出的東西 */
 /** voice = 這株的植物名，聲音引擎用它決定「一種植物一種聲音」 */
 type Item = {
@@ -522,8 +524,8 @@ function beginDraw(x: number, y: number, byHand = false): boolean {
   const start = screenToPlane(x, y, plane);
   if (!start) return false;
   const color = new THREE.Color(pickColor().hex);
-  const no = nextStrokeNo++;
-  sceneBegin({
+  const no = recorder.nextNo;
+  const s: StrokeStart = {
     no,
     start,
     kind: state.species.kind,
@@ -531,7 +533,9 @@ function beginDraw(x: number, y: number, byHand = false): boolean {
     leaf: { ...state.leaf },
     stem: { ...state.stem },
     byHand,
-  });
+  };
+  sceneBegin(s);
+  recorder.push({ type: 'down', s });
   const first = pen.reset(x, y);
   drawing = {
     no,
@@ -558,6 +562,7 @@ function liftDraw(x: number, y: number) {
   drawing.ty = y;
   pen.lift();
   sceneLift(drawing.no);
+  recorder.push({ type: 'lift', no: drawing.no });
 }
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
@@ -648,13 +653,15 @@ function finishDrawing() {
   if (!d) return;
   drawing = null;
   const n = strokes.get(d.no)?.points.length ?? 0;
-  sceneFinish(d.no, {
+  const f = {
     seed: hashString(`${performance.now()}-${n}`),
     // 放開那一刻的熱度決定它長多少（押花樹）
     heat: heat.value(performance.now()),
     grow: state.grow.enabled,
     normal: d.normal,
-  });
+  };
+  sceneFinish(d.no, f);
+  recorder.push({ type: 'finish', no: d.no, ...f });
 }
 
 function stepDrawing() {
@@ -668,7 +675,9 @@ function stepDrawing() {
   d.plane = f.plane;
   d.worldPerPx = f.worldPerPx;
   if (!d.lifted) {
-    sceneSpeed(d.no, Math.min(1, s.speed / penParams.maxSpeed));
+    const v = Math.min(1, s.speed / penParams.maxSpeed);
+    sceneSpeed(d.no, v);
+    recorder.push({ type: 'speed', no: d.no, v });
     d.normalSum.x += f.normal.x;
     d.normalSum.y += f.normal.y;
     d.normalSum.z += f.normal.z;
@@ -688,7 +697,9 @@ function stepDrawing() {
     const dy = w.y - d.lastWorld.y;
     const dz = w.z - d.lastWorld.z;
     if (Math.hypot(dx, dy, dz) > d.worldPerPx * 1.5) {
-      sceneSegment(d.no, d.lastWorld, w, r, !d.lifted);
+      const main = !d.lifted;
+      sceneSegment(d.no, d.lastWorld, w, r, main);
+      recorder.push({ type: 'seg', no: d.no, a: d.lastWorld, b: w, r, main });
       d.lastWorld = w;
     } else {
       // 不夠長、不成一段的這一格：網格的框照樣跟著筆尖走（只有現場有；重播只跟著成段的點，差不到一格）
@@ -778,6 +789,7 @@ function undo() {
   const last = items[items.length - 1];
   if (!last) return;
   sceneRemove(last.no);
+  recorder.push({ type: 'remove', no: last.no });
 }
 function clear() {
   finishDrawing();
@@ -789,6 +801,8 @@ function clear() {
   }
   items = [];
   strokes.clear();
+  // 清空＝新的一場（reset 之前不記任何東西）
+  recorder.reset(groupsOf(state, ui.palette));
 }
 /** 這株現在枯到幾成（四種花草看自己的 wilt，押花樹和沒長東西的線看 view） */
 function witherOf(it: Item): number {
@@ -859,7 +873,9 @@ function sceneWitherAll(): boolean {
 }
 /** 一拍枯園（拍手、K、面板鈕）：見 sceneWitherAll */
 function witherAll(): boolean {
-  return sceneWitherAll();
+  const did = sceneWitherAll();
+  if (did) recorder.push({ type: 'witherAll' });
+  return did;
 }
 
 /**
@@ -874,9 +890,13 @@ function cancelHandStrokes(since: number) {
     // 正在畫的那一筆也在裡面：不長出來，喉音收掉
     drawing = null;
     sceneLift(d.no);
+    recorder.push({ type: 'lift', no: d.no });
   }
   grid.clear();
-  for (const it of stray) sceneRemove(it.no);
+  for (const it of stray) {
+    sceneRemove(it.no);
+    recorder.push({ type: 'remove', no: it.no });
+  }
 }
 
 /** 畫布的內容只在畫完的那一格讀得到，所以存圖是記一筆、由主迴圈在下一格畫完後抓（captureFrame） */
@@ -1009,6 +1029,27 @@ async function stopRecord(reason?: string) {
   }
 }
 
+// ---------- 演出：存成檔案 ----------
+/** 把這一場存成 JSON 檔（沒有任何一筆就不存） */
+function savePerformance(): void {
+  if (recorder.strokeCount === 0) {
+    status('這一場還沒有任何一筆');
+    return;
+  }
+  const savedAt = Date.now();
+  const file = recorder.toFile({ w: window.innerWidth, h: window.innerHeight }, savedAt);
+  const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+  const name = `04-空間-演出-${savedAt}.json`;
+  const a = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  recorder.markSaved();
+  status(`已存檔：${name}`);
+}
+
 /** 每一格：按鈕上的秒數；錄影自己出錯停掉了就收尾、存下前面的部分 */
 function stepRecord() {
   if (capture.recording) {
@@ -1106,6 +1147,14 @@ const panel = createUI(state, penParams, {
   backgroundThumbs,
   openFile: (f) => void useFile(f),
   record: canCapture() ? toggleRecord : null,
+  // 重播、重播並錄成 mp4、打開檔案、停止：之後再接上
+  replayMenu: {
+    replay: () => status('還沒做好'),
+    replayMp4: () => status('還沒做好'),
+    save: savePerformance,
+    open: () => status('還沒做好'),
+    stop: () => status('還沒做好'),
+  },
 });
 
 // ---------- 表演模式 ----------
@@ -1213,6 +1262,7 @@ window.addEventListener('resize', () => {
 
 // ---------- 主迴圈 ----------
 let prev = performance.now();
+let lastSettingsCheck = prev;
 renderer.setAnimationLoop((now: number) => {
   const dt = Math.min(100, now - prev);
   prev = now;
@@ -1307,6 +1357,12 @@ renderer.setAnimationLoop((now: number) => {
   // 畫畫時、剛轉過鏡頭的 3 秒內不自轉
   controls.autoRotate = state.view.autoRotate && !drawing && now - lastInteract > 3000;
   controls.update();
+  // 記下這一格的鏡頭（更新完之後），設定每 250 ms 對一次
+  recorder.camera(camera.position, controls.target);
+  if (now - lastSettingsCheck >= 250) {
+    lastSettingsCheck = now;
+    recorder.settings(groupsOf(state, ui.palette));
+  }
   renderHeat(heat.value(now), dry, soundStage());
   atmosphere.update(now, camera, renderer.domElement.height);
   probe.update(dt, state.listen.gain);
