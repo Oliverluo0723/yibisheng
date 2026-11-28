@@ -19,12 +19,10 @@ const fake = () => {
     'swell',
     'drip',
     'glitchfx',
-    'kit',
     'perc',
     'keys',
     'ostr',
   ]);
-  const levels: { perc: number; kit: number; lowpassHz: number }[] = [];
   const phrases: { midi: number; eighth: number; velocity: number }[][] = [];
   let t = 0;
   let tick: ((time: number, s: number, bar: number) => void) | null = null;
@@ -51,14 +49,9 @@ const fake = () => {
       drip: (id) => calls.push(`drip ${id}`),
       glitch: (id, _s, o) => calls.push(`glitch ${id}${o?.reverse ? ' rev' : ''}`),
     },
-    drums: {
-      ...layer,
-      start: (bpm) => calls.push(`drums.start ${bpm}`),
-      setLevels: (perc, kit, lowpassHz) => levels.push({ perc, kit, lowpassHz }),
-    },
     piano: {
       ...layer,
-      start: () => {},
+      start: (bpm) => calls.push(`piano.start ${bpm}`),
       phrase: (n) => {
         phrases.push([...n]);
         calls.push(`piano ${n.length}`);
@@ -87,7 +80,6 @@ const fake = () => {
   };
   return {
     calls,
-    levels,
     phrases,
     deps,
     ready,
@@ -265,33 +257,20 @@ test('熱度：畫越多越高，停手後退', () => {
   expect(e.heat()).toBeLessThan(a);
 });
 
-test('速度只從有打擊可配的鼓組速度裡抽（不會是 86）', () => {
+test('速度從打擊 loop 有的速度裡抽', () => {
   for (let seed = 1; seed <= 40; seed++) {
     const f = fake();
     const e = new BotanicaEngine(calm(), { ...f.deps, seed });
-    expect([100, 104, 106, 118, 119, 120]).toContain(e.bpm);
+    expect([70, 100, 104, 113, 118, 120]).toContain(e.bpm);
   }
 });
 
-test('start 把速度交給鼓與鋼琴', async () => {
+test('start 把速度交給鋼琴（拍子跟著啟動）', async () => {
   const f = fake();
   const e = new BotanicaEngine(calm(), f.deps);
   await e.start();
-  expect(f.calls).toContain(`drums.start ${e.bpm}`);
+  expect(f.calls).toContain(`piano.start ${e.bpm}`);
   e.dispose();
-});
-
-test('鼓的音量跟著熱度：冷時 0、熱時鼓組全開、停手久了回到 0', () => {
-  const f = fake();
-  const e = new BotanicaEngine(calm(), f.deps);
-  e.poll();
-  expect(f.levels.at(-1)).toMatchObject({ perc: 0, kit: 0 });
-  heatUp(e, f, 8);
-  for (let i = 0; i < 10; i++) e.poll();
-  expect(f.levels.at(-1)?.kit).toBeCloseTo(0.8, 1); // 熱度全開 × 押花樹的鼓份量 0.8
-  f.tick(300000);
-  e.poll();
-  expect(f.levels.at(-1)).toMatchObject({ perc: 0, kit: 0 });
 });
 
 test('鋼琴：冷時不彈；熱時會彈，音在當下的調裡', () => {
@@ -390,17 +369,6 @@ test('顆粒的素材跟著發事件的植物，不是最後放開的那株', ()
   f.tick(200);
   e.onGrowth(ev(1), '丁香');
   expect(f.calls.at(-1)).toMatch(/grain bell-/);
-});
-
-test('鼓與鋼琴的份量跟著最近放開的植物', () => {
-  const f = fake();
-  const e = new BotanicaEngine(calm(), f.deps);
-  heatUp(e, f, 8);
-  for (let i = 0; i < 10; i++) e.poll();
-  expect(f.levels.at(-1)?.kit).toBeCloseTo(0.8, 1); // 押花樹 0.8
-  e.onPlantStart(99, '曼珠沙華');
-  for (let i = 0; i < 10; i++) e.poll();
-  expect(f.levels.at(-1)?.kit).toBeCloseTo(1, 1);
 });
 
 test('弦樂單音沒載好：pad 不響，但其他照常', () => {
@@ -521,17 +489,13 @@ test('12 秒內第三株不再疊弦樂墊', () => {
   expect(f.calls.filter((c) => c.startsWith('pad')).length).toBe(2);
 });
 
-test('外部熱度接管鼓', () => {
+test('外部熱度接管；null 回到引擎自己的', () => {
   const f = fake();
   const e = new BotanicaEngine(calm(), f.deps);
   e.setHeat(0.9);
-  e.poll(0);
-  // 鼓的份量會滑向植物的 drums（押花樹 0.8），所以不是剛好 1
-  expect(f.levels.at(-1)?.perc).toBeGreaterThan(0.5);
-  expect(f.levels.at(-1)?.kit).toBeGreaterThan(0.5);
+  expect(e.heat()).toBe(0.9);
   e.setHeat(null);
-  e.poll(0);
-  expect(f.levels.at(-1)).toMatchObject({ perc: 0, kit: 0 });
+  expect(e.heat()).toBe(0);
 });
 
 test('顆粒的低通從面板推下去（使用者：高頻太刺耳）', () => {
@@ -961,4 +925,51 @@ test('放掉期間紫羅蘭的鋼琴分解和弦也變小聲（力度減半）',
   expect(surge.v.length).toBeGreaterThan(0);
   expect(rel.v.length).toBe(surge.v.length);
   for (const x of rel.v) expect(x).toBeLessThanOrEqual(0.2 + 1e-9); // 原本 0.2–0.4，減半後 ≤ 0.2
+});
+
+test('安靜登記（從別的引擎切過來）：不綻放、不推熱度，長完的株照樣滿格響', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(calm(), f.deps);
+  await e.start();
+  f.calls.length = 0;
+  const g = info(1).gesture;
+  e.adoptPlant(1, 1, g, 1, 0, '押花樹');
+  expect(f.calls).toEqual([]);
+  expect(e.heat()).toBe(0);
+  const hits = () => {
+    f.calls.length = 0;
+    for (let s = 0; s < 16; s++) f.sixteenth(s);
+    return f.calls.filter((c) => c.startsWith('grain ')).length;
+  };
+  const full = hits();
+  expect(full).toBeGreaterThan(2);
+  // 剛放開的（長到 0 成）只有兩格
+  const f2 = fake();
+  const e2 = new BotanicaEngine(calm(), f2.deps);
+  await e2.start();
+  e2.adoptPlant(2, 1, g, 0, 0, '押花樹');
+  f2.calls.length = 0;
+  for (let s = 0; s < 16; s++) f2.sixteenth(s);
+  expect(f2.calls.filter((c) => c.startsWith('grain ')).length).toBe(2);
+});
+
+test('安靜登記：枯到 1 的不登記也不響尾音；不是押花樹的不進合唱', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(calm(), f.deps);
+  await e.start();
+  const g = info(1).gesture;
+  e.adoptPlant(1, 1, g, 1, 1, '押花樹');
+  e.adoptPlant(2, 2, g, 1, 0, '草');
+  for (let s = 0; s < 16; s++) f.sixteenth(s);
+  expect(f.calls.filter((c) => /^(grain|glitch|bloom|pad) /.test(c))).toEqual([]);
+});
+
+test('安靜登記之後的枯進度照常熄格、到 1 響一次尾音', async () => {
+  const f = fake();
+  const e = new BotanicaEngine(calm(), f.deps);
+  await e.start();
+  e.adoptPlant(1, 1, info(1).gesture, 1, 0.5, '押花樹');
+  f.calls.length = 0;
+  e.onPlantWither(1, 1, '押花樹');
+  expect(f.calls.filter((c) => c.startsWith('glitch')).length).toBe(1);
 });

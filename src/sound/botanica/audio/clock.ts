@@ -1,6 +1,6 @@
 import * as Tone from 'tone';
 
-/** 鼓與鋼琴共用的拍子：Tone.Transport 以這次的速度一直跑。 */
+/** 鋼琴與俳句共用的拍子：Tone.Transport 以這次的速度一直跑。 */
 export class Clock {
   private started = false;
   private bpmValue = 100;
@@ -55,6 +55,18 @@ export class Clock {
       `${nextStep}i`,
     );
     return () => t.clear(id);
+  }
+
+  /**
+   * 停下並重設 Transport（引擎 dispose 時由 index.ts 呼叫）：04 同一時間只有一個引擎活著，
+   * 接著換上的引擎（ritual）才會從第 0 格開始，不會從這邊留下的奇怪格子起拍。
+   */
+  stop(): void {
+    if (!this.started) return;
+    this.started = false;
+    const t = Tone.getTransport();
+    t.stop();
+    t.position = 0;
   }
 
   /** 每小節呼叫一次，time 是小節線的 AudioContext 時間；回傳取消函式 */

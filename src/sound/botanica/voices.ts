@@ -1,4 +1,4 @@
-// 一種植物一種聲音。純資料：引擎照這張表決定綻放的顏色、顆粒的素材、鼓與鋼琴的份量。
+// 一種植物一種聲音。純資料：引擎照這張表決定綻放的顏色、顆粒的素材、鋼琴的份量。
 import type { GrainCategory } from '../theory/register';
 import type { SampleRole } from './manifest';
 import type { BloomColour } from './recipe';
@@ -19,8 +19,7 @@ export type Voice = {
     /** 挑和弦音的傾向 */
     bias: -1 | 0 | 1;
   };
-  /** 鼓、鋼琴的份量 0..1 */
-  drums: number;
+  /** 鋼琴的份量 0..1 */
   piano: number;
 };
 
@@ -34,7 +33,6 @@ export const VOICES: Record<VoiceName, Voice> = {
       ['none', 1],
     ],
     grains: { roles: ['piano', 'piano', 'bell'], gainDb: -8, density: 1, bias: 0 },
-    drums: 0.8,
     piano: 0.8,
   },
   草: {
@@ -44,7 +42,6 @@ export const VOICES: Record<VoiceName, Voice> = {
       ['piano', 1],
     ],
     grains: { roles: ['kalimba', 'kalimba', 'kalimba'], gainDb: -14, density: 0.5, bias: 0 },
-    drums: 0.5,
     piano: 0.4,
   },
   曼珠沙華: {
@@ -55,7 +52,6 @@ export const VOICES: Record<VoiceName, Voice> = {
       ['none', 0.5],
     ],
     grains: { roles: ['glitchfx', 'glitch', 'glitch'], gainDb: -6, density: 1, bias: -1 },
-    drums: 1,
     piano: 0.5,
   },
   紫羅蘭: {
@@ -65,7 +61,6 @@ export const VOICES: Record<VoiceName, Voice> = {
       ['piano', 1],
     ],
     grains: { roles: ['kalimba', 'kalimba', 'bell'], gainDb: -8, density: 1, bias: 1 },
-    drums: 0.7,
     piano: 1,
   },
   丁香: {
@@ -74,7 +69,6 @@ export const VOICES: Record<VoiceName, Voice> = {
       ['padHigh', 1],
     ],
     grains: { roles: ['bell', 'bell', 'glitch'], gainDb: -9, density: 1.5, bias: 1 },
-    drums: 0.6,
     piano: 1,
   },
 };

@@ -124,19 +124,6 @@ node scripts/convert-sounds.ts /別的/路徑  # 或指定來源
 | glitchfx-11.mp3 | 偶發：glitch | bespoke - Floral v.1/fx/glitches/glitch11 Cmaj.wav | C |
 | glitchfx-12.mp3 | 偶發：glitch | bespoke - Floral v.1/fx/glitches/glitch12 Cmaj.wav | C |
 | glitchfx-13.mp3 | 偶發：glitch | bespoke - Floral v.1/fx/glitches/glitch13 Cmaj.wav | C |
-| kit-01.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 1 104bpm.wav | 104 BPM |
-| kit-02.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 2 104bpm.wav | 104 BPM |
-| kit-03.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 3 104bpm.wav | 104 BPM |
-| kit-04.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 4 100bpm swung.wav | 100 BPM |
-| kit-05.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 5 86bpm.wav | 86 BPM |
-| kit-06.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 6 86bpm.wav | 86 BPM |
-| kit-07.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 7 86bpm.wav | 86 BPM |
-| kit-08.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 8 86bpm.wav | 86 BPM |
-| kit-09.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 9 119bpm.wav | 119 BPM |
-| kit-10.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 10 119bpm.wav | 119 BPM |
-| kit-11.mp3 | 鼓：鼓組 loop | bespoke - Floral v.1/drum loops/drum loop 11 106bpm.wav | 106 BPM |
-| kit-12.mp3 | 鼓：鼓組 loop | bespoke - Floral v.2/drums/loops/drum loop 1 120bpm.wav | 120 BPM |
-| kit-13.mp3 | 鼓：鼓組 loop | bespoke - Floral v.2/drums/loops/drum loop 2 118bpm.wav | 118 BPM |
 | perc-01.mp3 | 鼓：打擊 loop | bespoke - Floral v.1/percussion loops/guitar percussion 01 100bpm.wav | 100 BPM |
 | perc-02.mp3 | 鼓：打擊 loop | bespoke - Floral v.1/percussion loops/guitar percussion 02 100bpm.wav | 100 BPM |
 | perc-03.mp3 | 鼓：打擊 loop | bespoke - Floral v.1/percussion loops/guitar percussion 03 100bpm.wav | 100 BPM |
@@ -203,3 +190,41 @@ FL Studio Mobile 內建的 DirectWave 音色，11 個弦樂單音（C、F 各一
 | ostr-c5.mp3 | MIDI 72 | Documents/Image-Line/Downloads/FL Studio Mobile Factory Data/DirectWave Samples/Orchestral/Strings Section/OSTR C5.wav |
 | ostr-f5.mp3 | MIDI 77 | Documents/Image-Line/Downloads/FL Studio Mobile Factory Data/DirectWave Samples/Orchestral/Strings Section/OSTR F5.wav |
 | ostr-c6.mp3 | MIDI 84 | Documents/Image-Line/Downloads/FL Studio Mobile Factory Data/DirectWave Samples/Orchestral/Strings Section/OSTR C6.wav |
+
+## CC0 人聲（試聽頁錄音區的預設素材）
+
+2026-11-28 使用者同意下載、試聽後決定採用。兩個來源都是 CC0，不需要署名，列在這裡方便查。用在 `experiments/proto-groove/z.html` 錄音區：沒錄過音的格子先載入該格的第一個檔，「CC0 素材…」選單可以換。檔名開頭的數字＝第幾格。
+
+重新產生：把下面的原檔下載到一個資料夾（`bsb/<頁名>.wav`、`orks/` 放 Karoryfer 的 zip 解開），再跑
+
+```sh
+scripts/convert-voices.sh /下載的資料夾
+```
+
+轉成 44.1 kHz 單聲道 mp3（VBR q4）。
+
+**BigSoundBank**（Joseph Sardin，https://bigsoundbank.com/licenses.html ：「CC0 1.0 Universal」；每頁都標「CC0 (public domain): Free and royalty-free」，2026-11-28 逐頁確認過）
+
+| 檔案 | 格 | 原檔（頁面） |
+|---|---|---|
+| voice-1-overtone-c.mp3 | 1 長音哼 | https://bigsoundbank.com/overtone-singing-c-s3033.html（1.5 秒起取 8 秒） |
+| voice-1-overtone-d.mp3 | 1 長音哼 | https://bigsoundbank.com/overtone-singing-d-s3034.html（同上） |
+| voice-1-overtone-e.mp3 | 1 長音哼 | https://bigsoundbank.com/overtone-singing-e-s3035.html（同上） |
+| voice-1-overtone-g.mp3 | 1 長音哼 | https://bigsoundbank.com/overtone-singing-g-s3037.html（同上） |
+| voice-1-overtone-a.mp3 | 1 長音哼 | https://bigsoundbank.com/overtone-singing-a-s3038.html（同上） |
+| voice-2-overtone-c-down12.mp3 | 2 喉音 | 同 overtone-singing-c，降 12 半音（取樣率減半），取 5 秒 |
+| voice-3-sigh-mouth.mp3 | 3 氣聲 | https://bigsoundbank.com/sigh-by-the-mouth-s1405.html |
+| voice-3-sigh-nose.mp3 | 3 氣聲 | https://bigsoundbank.com/sigh-by-the-nose-s1404.html |
+| voice-3-man-breathing.mp3 | 3 氣聲 | https://bigsoundbank.com/man-breathing-s2195.html（前 10 秒） |
+| voice-4-tongue-clicks.mp3 | 4 嘴巴的聲音 | https://bigsoundbank.com/tongue-clicks-s1038.html（前 10 秒） |
+| voice-4-mouth-noises-1.mp3 | 4 嘴巴的聲音 | https://bigsoundbank.com/mouth-noises-1-s0352.html |
+| voice-4-mouth-noises-3.mp3 | 4 嘴巴的聲音 | https://bigsoundbank.com/mouth-noises-3-s0354.html |
+
+**Karoryfer Lecolds「272 Merry Orks」v1.001**（https://github.com/sfzinstruments/karoryfer.272-merry-orks ，zip 在 releases；LICENSE 檔是 CC0 1.0。readme 另寫「Royalty-free」「Copyright 2015」，以 LICENSE 為準）。只取吼的單音節、吸氣、長母音；有句子、數字的沒用。
+
+| 檔案 | 格 | 原檔（相對 samples/） |
+|---|---|---|
+| voice-2-orks-vowels.mp3 | 2 喉音 | vowels/a_from_car、o_from_pot、oo_from_door、u_from_luck 的 rr1，中間墊 0.25 秒 |
+| voice-3-orks-inhales.mp3 | 3 氣聲 | misc/inhale_rr1–rr6，中間墊 0.4 秒 |
+| voice-5-orks-shouts-1.mp3 | 5 音節 | misc/argh、ugh、oh、hey、ay、ey、go 的 rr1，中間墊 0.3 秒 |
+| voice-5-orks-shouts-2.mp3 | 5 音節 | 同上的 rr2 |

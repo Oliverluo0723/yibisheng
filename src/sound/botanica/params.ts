@@ -2,16 +2,7 @@ import type { KeyName } from '../theory/keys';
 import { defaultStageOpts, type StageOpts } from '../theory/stage';
 
 export type LayerParams = { enabled: boolean; volume: number };
-export type LayerName =
-  | 'bed'
-  | 'bloom'
-  | 'pad'
-  | 'grains'
-  | 'drips'
-  | 'drums'
-  | 'piano'
-  | 'bass'
-  | 'chop';
+export type LayerName = 'bed' | 'bloom' | 'pad' | 'grains' | 'drips' | 'piano' | 'bass' | 'chop';
 
 /** light = 原本的聲音；dark = 低音、小調、切碎、四段起伏 */
 export type Mood = 'light' | 'dark';
@@ -30,7 +21,6 @@ export type BotanicaParams = {
   /** 顆粒（分枝與俳句）：多一個低通，高頻太刺耳時往下拉 */
   grains: LayerParams & { lowpassHz: number };
   drips: LayerParams;
-  drums: LayerParams;
   piano: LayerParams;
   /** 暗：合成低音 */
   bass: LayerParams;
@@ -57,7 +47,6 @@ export const defaultBotanicaParams: BotanicaParams = {
   pad: { enabled: true, volume: 0.8 },
   grains: { enabled: true, volume: 0.9, lowpassHz: 3000 },
   drips: { enabled: true, volume: 0.6 },
-  drums: { enabled: true, volume: 0.5 },
   piano: { enabled: true, volume: 0.5 },
   bass: { enabled: true, volume: 0.6 },
   chop: { enabled: true, volume: 0.5 },
@@ -70,9 +59,8 @@ export function freshBotanicaParams(): BotanicaParams {
   return structuredClone(defaultBotanicaParams);
 }
 
-/** 切換氣氛並套上那個氣氛的預設：dark → 調 A、鼓關；light → 調 C、鼓開。其他欄位不動 */
+/** 切換氣氛並套上那個氣氛的預設調：dark → A、light → C。其他欄位不動 */
 export function applyMood(p: BotanicaParams, mood: Mood): void {
   p.mood = mood;
   p.key = mood === 'dark' ? 'A' : 'C';
-  p.drums.enabled = mood !== 'dark';
 }

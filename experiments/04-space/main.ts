@@ -23,12 +23,12 @@ import {
   loadBackdrop,
 } from '../../src/render/backdrop';
 import { orbitOffset } from '../../src/render/orbit';
-import { createBotanicaEngine } from '../../src/sound/botanica';
+import { type BotanicaEngine, createBotanicaEngine, Loader } from '../../src/sound/botanica';
 import type { SoundEngine, WitherEvent } from '../../src/sound/engine';
+import { createRitualEngine, type RitualEngine } from '../../src/sound/ritual';
 import { Heat } from '../../src/sound/theory/heat';
-import type { Stage } from '../../src/sound/theory/stage';
 import { WebAudioEngine } from '../../src/sound/webaudio';
-import { analyzeGesture, type GestureSample } from '../../src/strokes/gesture';
+import { analyzeGesture, type Gesture, type GestureSample } from '../../src/strokes/gesture';
 import type { Thumb } from '../../src/ui/panels';
 import { BG_PAPER, BG_SAMPLES, BG_USER } from '../02-brushes/backgrounds';
 import { Atmosphere } from './atmosphere';
@@ -37,6 +37,7 @@ import { updateDeform } from './deform';
 import { Effects, followGain } from './effects';
 import { BG_SOLID, createUI, SPECIES, type State } from './panel';
 import { type LeafTex, makeLeafTextures, PlantView } from './plantView';
+import { heatLabel, soundKind, witherLeadMs } from './soundMode';
 import { SoundProbe } from './soundProbe';
 import { GrassView, type Grower, LILY_RED, LilacView, LilyView, StockView } from './species';
 import { niceStep, StrokeGrid } from './strokeGrid';
@@ -46,19 +47,78 @@ const state: State = defaultState();
 const ui = { palette: 0, color: 0, auto: false, autoNext: 0, hand: false };
 const penParams = defaultPen();
 const pen = new SpringPen(penParams);
-// 聲音：原本的三角波引擎與 Botanica 四層引擎，面板可切換
+// 聲音：原本＝三角波引擎（一直在）；Botanica 的「明」＝Botanica、「暗」＝ritual（見 soundMode.ts）。
+// 兩個 Tone 引擎共用 Tone 的 Transport，而 Botanica 的靜音只把音量調 0、拍子照走，
+// 所以同一時間只讓一個 Tone 引擎活著：換的時候舊的整個 dispose（Transport 停、歸 0），新建一個再 start。
+// dispose 過的引擎不能再 start，所以每次換過去都是新的一個。
 const basic = new WebAudioEngine(13);
-const botanica = createBotanicaEngine(state.sound.botanica);
-const engine = (): SoundEngine => (state.sound.engine === 'botanica' ? botanica : basic);
+/** 兩個 Tone 引擎共用的素材：明暗來回切不用每次重載、重新解碼 */
+const samples = new Loader();
+type ToneSound =
+  | { kind: 'botanica'; engine: BotanicaEngine }
+  | { kind: 'ritual'; engine: RitualEngine };
+/** 現在活著的 Tone 引擎；原本、或還沒互動過時是 null */
+let tone: ToneSound | null = null;
 let audioStarted = false;
+/** 正在換引擎（等新的 start 完）：這段時間再呼叫 syncEngine 不重入，換完會再對一次 */
+let switching = false;
+const engine = (): SoundEngine => tone?.engine ?? basic;
+/** 「暗」的 ritual 引擎（喉音、拍手退到無聲、熱度條的層與型只有它有） */
+const ritual = (): RitualEngine | null => (tone?.kind === 'ritual' ? tone.engine : null);
 /** 畫面聽聲音（音量與低中高三段），給畫面處理跟；聲音起來後才接上 */
 const probe = new SoundProbe();
-/** 把面板上的聲音設定推給引擎；Botanica 在關聲音或切到原本時整個靜音（含底） */
+/** 把面板上的聲音設定推給引擎；Tone 引擎在關聲音時整個靜音（拍子照走，樹的格子才會跟著長） */
 function syncSound() {
   basic.setVolume(state.sound.volume);
-  botanica.applyParams();
-  botanica.setVolume(state.sound.volume);
-  botanica.setMuted(!state.sound.enabled || state.sound.engine !== 'botanica');
+  const t = tone?.engine;
+  if (!t) return;
+  // 往上到層 3 的門檻和畫面的翻面門檻是同一個
+  state.sound.ritual.layers.l3 = state.arc.threshold;
+  t.applyParams();
+  t.setVolume(state.sound.volume);
+  t.setMuted(!state.sound.enabled);
+}
+
+/** 面板現在要的 Tone 引擎；原本是 null */
+function wantedTone(): ToneSound['kind'] | null {
+  const k = soundKind(state.sound);
+  return k === 'basic' ? null : k;
+}
+
+function makeTone(kind: ToneSound['kind']): ToneSound {
+  if (kind === 'botanica') {
+    return { kind, engine: createBotanicaEngine(state.sound.botanica, { loader: samples }) };
+  }
+  state.sound.ritual.layers.l3 = state.arc.threshold;
+  return { kind, engine: createRitualEngine(state.sound.ritual, { loader: samples }) };
+}
+
+/**
+ * 讓活著的 Tone 引擎＝面板選的那個（設計 §4.1）。還沒互動過（瀏覽器還不讓出聲）就不建。
+ * 舊的要等它 start 完才 dispose：start 到一半 dispose，start 之後還是會把拍子排上去，變成看不見的引擎。
+ */
+async function syncEngine(): Promise<void> {
+  if (!audioStarted || switching) return;
+  switching = true;
+  try {
+    for (;;) {
+      const want = wantedTone();
+      if ((tone?.kind ?? null) === want) break;
+      tone?.engine.dispose();
+      tone = null;
+      if (!want) break;
+      const next = makeTone(want);
+      tone = next;
+      syncSound();
+      adoptPlants(next);
+      await next.engine.start();
+    }
+  } catch (err) {
+    console.error(err);
+  } finally {
+    switching = false;
+  }
+  syncSound();
 }
 let leafTex: LeafTex[] = [];
 const backdrops = new Map<string, Backdrop>();
@@ -69,9 +129,17 @@ const backdrops = new Map<string, Backdrop>();
 const heat = new Heat({ halfLifeMs: state.arc.halfLifeMs });
 /** 枯的時鐘：停手夠久、熱度夠低才走；每株從出生算，掉了的不回來 */
 const witherClock = new WitherClock();
-// 除錯：在 console 看熱度與乾燥時鐘（window.__exp04）
+// 除錯：在 console 看熱度、乾燥時鐘、現在的聲音引擎（window.__exp04.sound.kind / .engine）
 Object.assign(window as unknown as Record<string, unknown>, {
-  __exp04: { heat, witherClock, botanica, probe },
+  __exp04: {
+    heat,
+    witherClock,
+    probe,
+    basic,
+    get sound() {
+      return tone;
+    },
+  },
 });
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -251,8 +319,10 @@ type Item = {
   wither?: PlantWither;
   /** 這株的識別（= 種子），聲音用它認出是哪一株 */
   id?: number;
-  /** 上次告訴聲音的枯進度（押花樹） */
+  /** 上次告訴聲音的枯進度 */
   witherSent?: number;
+  /** 放開那一筆的手勢：換聲音引擎時照它重新登記（id 就是種子） */
+  gesture?: Gesture;
   /** 一拍枯園掃到了這株：停止生長，從當時的枯度走到 1 */
   sweep?: PlantSweep;
   /** 手畫的、什麼時候下筆（performance.now）：拍手連帶的筆要收回時用 */
@@ -313,10 +383,8 @@ function facingPlane() {
 function beginDraw(x: number, y: number, byHand = false): boolean {
   if (!audioStarted) {
     audioStarted = true;
-    void Promise.all([basic.start(), botanica.start()]).then(() => {
-      syncSound();
-      probe.start();
-    });
+    void basic.start();
+    void syncEngine().then(() => probe.start());
   }
   finishDrawing();
   mouseX = x;
@@ -360,6 +428,7 @@ function liftDraw(x: number, y: number) {
   drawing.tx = x;
   drawing.ty = y;
   pen.lift();
+  ritual()?.penUp();
 }
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
@@ -448,6 +517,8 @@ function finishDrawing() {
   const d = drawing;
   if (!d) return;
   drawing = null;
+  // 復原、清空時還按著的筆：喉音也收
+  ritual()?.penUp();
   grid.commit();
   if (!state.grow.enabled || d.points.length < 2) return;
   const seed = hashString(`${performance.now()}-${d.points.length}`);
@@ -461,6 +532,7 @@ function finishDrawing() {
   item.voice = SPECIES[d.kind]?.name;
   item.id = seed;
   const info = { id: seed, gesture: analyzeGesture(d.samples) };
+  item.gesture = info.gesture;
   // 這一筆算進熱度；放開那一刻的熱度決定它長多少（押花樹）
   const h = heat.value(now);
   heat.add(now, ARC_HEAT_BUMP.plant);
@@ -495,10 +567,10 @@ function stepDrawing() {
   d.worldPerPx = f.worldPerPx;
   if (!d.lifted) {
     witherClock.activity(performance.now());
-    d.samples.push({
-      t: performance.now(),
-      speed: Math.min(1, s.speed / penParams.maxSpeed),
-    });
+    const speed = Math.min(1, s.speed / penParams.maxSpeed);
+    d.samples.push({ t: performance.now(), speed });
+    // 暗：筆按著在畫，喉音跟著筆速張開
+    ritual()?.penMove(speed);
     d.normalSum.x += f.normal.x;
     d.normalSum.y += f.normal.y;
     d.normalSum.z += f.normal.z;
@@ -586,7 +658,7 @@ window.addEventListener('drop', (ev) => {
 // ---------- 動作 ----------
 /** 這株從畫面上拿掉了：俳句的合唱也要知道，不然會留下看不見卻一直響的樹 */
 function removedFromScene(it: Item) {
-  if (it.id !== undefined) botanica.onPlantRemove(it.id);
+  if (it.id !== undefined) engine().onPlantRemove?.(it.id);
 }
 function undo() {
   finishDrawing();
@@ -612,14 +684,35 @@ function witherOf(it: Item): number {
   return it.grower ? it.grower.wilt.value : it.view.wither;
 }
 
-/** 一拍枯園之前「空一拍」多久（ms）：Botanica 的一拍；原本的引擎沒有拍子，用 0.6 秒 */
-function beatMs(): number {
-  return state.sound.engine === 'botanica' ? 60000 / botanica.bpm : 600;
+/** 這株長到幾成（0..1）：押花樹看年齡 ÷ 生命（自己長完了就是 1），四種花草看自己的 grown */
+function grownOf(it: Item, now: number): number {
+  if (it.grower) return it.grower.grown(now);
+  const p = it.view.plant;
+  if (!p) return 0;
+  return p.alive || it.sweep ? Math.min(1, p.age / p.params.life) : 1;
+}
+
+/**
+ * 換到新的 Tone 引擎時，畫面上還活著的植物照原本的種子與手勢安靜登記過去（設計 §4.1）：
+ * 不算一筆（不會因為切換就從無聲出來）、格子補到它已經長到的程度，再照現在的枯度熄格。
+ */
+function adoptPlants(t: ToneSound) {
+  const now = performance.now();
+  for (const it of items) {
+    if (it.id === undefined || !it.gesture) continue;
+    const w = witherOf(it);
+    if (w >= 1) continue;
+    const grown = grownOf(it, now);
+    if (t.kind === 'ritual') t.engine.adoptPlant(it.id, it.id, it.gesture, grown, w);
+    else t.engine.adoptPlant(it.id, it.id, it.gesture, grown, w, it.voice);
+    it.witherSent = w;
+  }
 }
 
 /**
  * 一拍枯園（拍手、K、面板鈕）：在場的每一株停止生長，空一拍、錯開起步，幾秒內枯完；
- * 熱度歸零，鼓、鋼琴、推高跟著退（聲音那邊每格吃這份熱度），下一筆從冷的開始。
+ * 熱度歸零，鋼琴、推高跟著退（聲音那邊每格吃這份熱度），下一筆從冷的開始。
+ * 暗（ritual）：音樂先收——下一個小節線直接退到無聲，再空一拍才開始枯（拍手設計的順序）。
  * 正在畫、還沒長的那一筆不算在場（放開後從 0 開始）。空的、或已經全枯（或都正在枯）：什麼都不做。
  */
 function witherAll(): boolean {
@@ -632,8 +725,9 @@ function witherAll(): boolean {
     })),
   );
   if (targets.length === 0) return false;
+  // 先問離小節線多久，再叫它收：起步延遲＝到那個小節線＋一拍
   const opts: SweepOpts = {
-    leadMs: beatMs(),
+    leadMs: witherLeadMs(tone?.kind ?? 'basic', tone?.engine ?? null),
     staggerMs: state.wither.clapStaggerSec * 1000,
     durationMs: state.wither.clapSec * 1000,
   };
@@ -646,6 +740,7 @@ function witherAll(): boolean {
     // 停止生長不是「長完」：不響長完的那一聲
     it.wasAlive = false;
   }
+  ritual()?.fade();
   heat.reset(now);
   heatShown = -1;
   return true;
@@ -658,7 +753,10 @@ function witherAll(): boolean {
 function cancelHandStrokes(since: number) {
   const stray = items.filter((it) => it.byHand && (it.downAt ?? Number.NEGATIVE_INFINITY) >= since);
   if (stray.length === 0) return;
-  if (drawing && stray.some((it) => it.view === drawing?.view)) drawing = null;
+  if (drawing && stray.some((it) => it.view === drawing?.view)) {
+    drawing = null;
+    ritual()?.penUp();
+  }
   grid.clear();
   for (const it of stray) {
     it.view.dispose();
@@ -706,20 +804,13 @@ const heatEl = {
 };
 let heatShown = -1;
 let dryShown = -1;
-let stageShown: Stage | null = null;
-const STAGE_LABEL: Record<Stage, string> = {
-  still: '靜',
-  brew: '醞釀',
-  surge: '推高',
-  release: '放掉',
-};
-/** 熱度條後面顯示的段：只有 Botanica 的「暗」才有 */
-function soundStage(): Stage | null {
-  return state.sound.engine === 'botanica' && state.sound.botanica.mood === 'dark'
-    ? botanica.stage()
-    : null;
+let stageShown: string | null = null;
+/** 熱度條後面的字：只有「暗」（ritual）才有，無聲／層 N・滾／層 N・沉 */
+function soundStage(): string | null {
+  const r = ritual();
+  return heatLabel(r ? { layer: r.layer, pattern: r.pattern } : null);
 }
-function renderHeat(h: number, drySeconds: number, stage: Stage | null) {
+function renderHeat(h: number, drySeconds: number, stage: string | null) {
   const arc = state.arc;
   heatEl.root.hidden = !arc.enabled;
   if (!arc.enabled) return;
@@ -731,7 +822,7 @@ function renderHeat(h: number, drySeconds: number, stage: Stage | null) {
   stageShown = stage;
   heatEl.fill.style.width = `${shown}%`;
   heatEl.tick.style.left = `${arc.threshold * 100}%`;
-  const stageText = stage ? `　${STAGE_LABEL[stage]}` : '';
+  const stageText = stage ? `　${stage}` : '';
   heatEl.num.textContent = `${(shown / 100).toFixed(2)}${stageText}${dry > 0 ? `　枯 ${dry}s` : ''}`;
   heatEl.root.classList.toggle('burst', h >= arc.threshold);
 }
@@ -747,6 +838,8 @@ const panel = createUI(state, penParams, {
     renderHud();
   },
   onChange: () => {
+    // 先換引擎（換的那一段是同步做完的），再把設定推下去
+    void syncEngine();
     syncSound();
     applyLook();
     renderHud();
@@ -869,8 +962,8 @@ renderer.setAnimationLoop((now: number) => {
     for (const e of events)
       heat.add(now, e.kind === 'leaf' ? ARC_HEAT_BUMP.leaf : ARC_HEAT_BUMP.branch);
     if (events.length > 0) witherClock.activity(now);
-    // Botanica 關聲音時是整個靜音，事件照送（俳句的格子才會跟著長）；原本的引擎沒有靜音，要擋
-    if (!state.sound.enabled && state.sound.engine !== 'botanica') return;
+    // Tone 引擎關聲音時是整個靜音，事件照送（樹的格子才會跟著長）；原本的引擎沒有靜音，要擋
+    if (!state.sound.enabled && !tone) return;
     for (const e of events) {
       engine().onGrowth(
         {
@@ -885,10 +978,14 @@ renderer.setAnimationLoop((now: number) => {
       );
     }
   };
-  // 鼓、鋼琴、俳句都吃畫面這份熱度（筆重枝葉輕）
-  botanica.setHeat(heat.value(now));
-  // 推高的門檻和畫面的翻面門檻是同一個
+  // 鋼琴、俳句、ritual 的層都吃畫面這份熱度（筆重枝葉輕）
+  tone?.engine.setHeat(heat.value(now));
+  // 推高（Botanica）、往上到層 3（ritual）的門檻和畫面的翻面門檻是同一個；ritual 要 applyParams 才吃到
   state.sound.botanica.arc.threshold = state.arc.threshold;
+  if (state.sound.ritual.layers.l3 !== state.arc.threshold) {
+    state.sound.ritual.layers.l3 = state.arc.threshold;
+    ritual()?.applyParams();
+  }
   witherClock.opts.graceMs = state.wither.graceSec * 1000;
   witherClock.opts.heatThreshold = state.wither.heatThreshold;
   const dry = witherClock.tick(now, heat.value(now));
@@ -907,13 +1004,14 @@ renderer.setAnimationLoop((now: number) => {
     } else if (it.sweep) it.view.wither = swept;
     // 四種花草只在一拍枯園時枯（不接乾燥時鐘）
     if (it.grower && it.sweep) it.grower.wilt.value = Math.max(it.grower.wilt.value, swept);
-    // 枯的進度交給俳句（照比例熄格、到 1 響尾音）；每變 2% 說一次，到 1 一定說
-    if (it.id !== undefined && it.wither) {
-      const w = it.view.wither;
+    // 枯的進度交給聲音（照比例熄格、到 1 響尾音）；每變 2% 說一次，到 1 一定說。
+    // 四種花草也要說：ritual 給每一種都有聲部，不說的話拍手枯完它們還一直響
+    if (it.id !== undefined && (it.wither || it.grower)) {
+      const w = witherOf(it);
       const sent = it.witherSent ?? 0;
       if ((w > 0 && w - sent >= 0.02) || (w >= 1 && sent < 1)) {
         it.witherSent = w;
-        botanica.onPlantWither(it.id, w, it.voice);
+        engine().onPlantWither?.(it.id, w, it.voice);
       }
     }
     it.view.fall = state.fall;

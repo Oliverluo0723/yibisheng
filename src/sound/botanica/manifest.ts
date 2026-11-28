@@ -13,8 +13,7 @@ export type SampleRole =
   | 'glitch' // 顆粒：深層
   | 'drip' // 偶發：水滴
   | 'glitchfx' // 偶發：glitch
-  | 'kit' // 鼓：鼓組 loop
-  | 'perc' // 鼓：打擊 loop
+  | 'perc' // 打擊 loop：Botanica 的速度從它們挑；舊暗的切碎也切它們
   | 'keys' // 鋼琴：Salamander 單音取樣
   | 'ostr'; // 弦樂：FL Studio Strings Section 單音
 
@@ -79,21 +78,10 @@ const loops = (role: SampleRole, list: Loop[]): Sample[] =>
     file: `${role}-${pad(i + 1)}.mp3`,
     role,
     sourceKey: 'C',
-    // 鼓組 loop 平均約 −20 dB、打擊約 −34，壓齊
-    gainDb: role === 'kit' ? -8 : 0,
+    gainDb: 0,
     source: path,
     bpm,
   }));
-
-const KIT: Loop[] = [
-  ...[1, 2, 3].map((n): Loop => [`${V1}/drum loops/drum loop ${n} 104bpm.wav`, 104]),
-  [`${V1}/drum loops/drum loop 4 100bpm swung.wav`, 100],
-  ...[5, 6, 7, 8].map((n): Loop => [`${V1}/drum loops/drum loop ${n} 86bpm.wav`, 86]),
-  ...[9, 10].map((n): Loop => [`${V1}/drum loops/drum loop ${n} 119bpm.wav`, 119]),
-  [`${V1}/drum loops/drum loop 11 106bpm.wav`, 106],
-  [`${V2}/drums/loops/drum loop 1 120bpm.wav`, 120],
-  [`${V2}/drums/loops/drum loop 2 118bpm.wav`, 118],
-];
 
 const PERC: Loop[] = [
   ...[1, 2, 3, 4, 5, 6, 7].map(
@@ -200,7 +188,6 @@ export const SAMPLES: readonly Sample[] = [
     (n) => `${V1}/fx/glitches/glitch${n} ${n <= 6 ? 'Fmaj' : 'Cmaj'}.wav`,
     (n) => (n <= 6 ? 'F' : 'C'),
   ),
-  ...loops('kit', KIT),
   ...loops('perc', PERC),
   ...KEYS,
   ...OSTR,

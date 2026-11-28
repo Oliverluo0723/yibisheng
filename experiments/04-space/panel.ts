@@ -9,6 +9,9 @@ import {
   handSettingsUI,
 } from '../../src/input/handControls';
 import { applyMood, type BotanicaParams, type Mood } from '../../src/sound/botanica/params';
+import type { RitualParams, Toggle } from '../../src/sound/ritual/params';
+import type { Layer, PatternId } from '../../src/sound/ritual/patterns';
+import type { TreeTimbre } from '../../src/sound/ritual/types';
 import { KEY_NAMES, type KeyName } from '../../src/sound/theory/keys';
 import {
   FULLSCREEN_LABEL,
@@ -75,9 +78,11 @@ export type State = {
   sound: {
     enabled: boolean;
     volume: number;
-    /** basic = 第一版三角波；botanica = 四層取樣 */
+    /** basic = 第一版三角波；botanica = 四層取樣（明＝Botanica、暗＝ritual，見 soundMode.ts） */
     engine: 'basic' | 'botanica';
     botanica: BotanicaParams;
+    /** 「暗」的 ritual 引擎；layers.l3 執行時跟著 arc.threshold（翻面門檻） */
+    ritual: RitualParams;
   };
   /** 「紙」背景的空間感（天、遠山、浮塵），見 atmosphere.ts */
   space: AtmosphereParams;
@@ -246,7 +251,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     );
     // 畫面聽到的聲音：五條量表＋靈敏度。各效果底下的「跟聲音」跟的就是這五條。
     // 前四條是「現在多響」，「衝」是突然變大的那一下（鼓點、切碎）
-    section(panel, '畫面聽到的聲音（只聽 Botanica；音量拉小這裡也變小）', parent);
+    section(panel, '畫面聽到的聲音（只聽 Botanica 與「暗」；音量拉小這裡也變小）', parent);
     const bars = el('div');
     bars.style.cssText =
       'display:grid;grid-template-columns:auto 1fr;gap:4px 8px;align-items:center';
@@ -388,7 +393,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     follow(fx.tone.follow);
   }
 
-  /** 「此種」分頁：只放目前這種植物用得到的設定 */
+  /** 「聲」分頁：發聲、音量、原本／Botanica、明／暗；明＝Botanica 的設定，暗＝ritual 的設定 */
   function renderSound(parent: HTMLElement) {
     const snd = s.sound;
     const b = snd.botanica;
@@ -415,13 +420,21 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       ],
       () => b.mood,
       (v) => {
-        // 換氣氛時調與鼓的開關跟著換成該氣氛的預設
+        // 換氣氛時調跟著換成該氣氛的預設；明暗的設定不一樣，整頁重畫
         applyMood(b, v);
         changed();
+        render();
       },
       parent,
     );
-    section(panel, '調（暗：選的是小調主音）', parent);
+    if (b.mood === 'dark') renderRitual(parent);
+    else renderBotanica(parent);
+  }
+
+  /** 明：Botanica 的調、隨機幅度、各層 */
+  function renderBotanica(parent: HTMLElement) {
+    const b = s.sound.botanica;
+    section(panel, '調', parent);
     const label = (k: KeyName) => k.replace('b', '♭');
     for (const row of [KEY_NAMES.slice(0, 6), KEY_NAMES.slice(6)]) {
       segmented<KeyName>(
@@ -442,7 +455,6 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       ['弦樂：拉長的和弦', 'pad'],
       ['顆粒：分枝時', 'grains'],
       ['偶發：水滴、glitch', 'drips'],
-      ['鼓：畫得越熱鬧越近', 'drums'],
       ['鋼琴：熱起來時隨手彈', 'piano'],
       ['低音：跟著和弦（暗）', 'bass'],
       ['切碎：glitch 當節奏（暗）', 'chop'],
@@ -470,6 +482,98 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     toggle(panel, '開', b.trees, 'enabled', changed, parent);
     slider(panel, '同時幾株（0 = 跟熱度）', b.trees, 'maxActive', 0, 6, 1, changed, parent);
     slider(panel, '密度', b.trees, 'density', 0.2, 2, 0.05, changed, parent);
+  }
+
+  /** 暗：ritual 引擎的設定，順序照設計 §4.6；名稱照試聽頁 */
+  function renderRitual(parent: HTMLElement) {
+    const r = s.sound.ritual;
+    /** 一個開關＋一條音量（0–1.5，跟試聽頁一樣可以推過 1） */
+    const onVol = (name: string, t: Toggle) => {
+      section(panel, name, parent);
+      toggle(panel, '開', t, 'enabled', changed, parent);
+      slider(panel, '音量', t, 'volume', 0, 1.5, 0.01, changed, parent);
+    };
+    section(panel, '型（從無聲出來時抽；換型就換速度）', parent);
+    segmented<'auto' | PatternId>(
+      panel,
+      [
+        { label: '自動', value: 'auto' },
+        { label: '滾', value: 'roll' },
+        { label: '沉', value: 'sink' },
+      ],
+      () => r.pattern,
+      (v) => {
+        r.pattern = v;
+        changed();
+      },
+      parent,
+    );
+    section(panel, '鎖層（除錯）', parent);
+    // 面板的分段鈕只吃字串或數字：-1 代表「跟熱度」（null）
+    segmented<-1 | Layer>(
+      panel,
+      [
+        { label: '跟熱度', value: -1 },
+        { label: '無聲', value: 0 },
+        { label: '1', value: 1 },
+        { label: '2', value: 2 },
+        { label: '3', value: 3 },
+      ],
+      () => r.forceLayer ?? -1,
+      (v) => {
+        r.forceLayer = v === -1 ? null : v;
+        changed();
+      },
+      parent,
+    );
+    slider(panel, '總低通 Hz', r, 'lowpassHz', 1500, 6000, 50, changed, parent);
+    slider(panel, '重擊長度', r, 'hitLength', 0.5, 2, 0.01, changed, parent);
+    section(panel, '層門檻（熱度）', parent);
+    slider(panel, '往上到層 2', r.layers, 'l2', 0.05, 1, 0.01, changed, parent);
+    parent.append(el('div', 'ui-sub', '往上到層 3：跟著「此種 › 翻面門檻」'));
+    slider(panel, '往下的遲滯', r.layers, 'margin', 0, 0.3, 0.01, changed, parent);
+    slider(panel, '退到無聲', r.layers, 'floor', 0, 0.3, 0.01, changed, parent);
+    for (const [name, key] of [
+      ['低頻身體', 'body'],
+      ['超低', 'sub'],
+      ['泛音', 'harm'],
+      ['反拍', 'backbeat'],
+      ['低鳴', 'drone'],
+      ['風底', 'bed'],
+    ] as const) {
+      onVol(name, r[key]);
+    }
+    onVol('樹聲：一株一個 2 小節的動機', r.trees);
+    segmented<TreeTimbre>(
+      panel,
+      [
+        { label: '吟', value: 'yin' },
+        { label: '木', value: 'wood' },
+        { label: '暗鐘', value: 'bell' },
+        { label: '人', value: 'human' },
+      ],
+      () => r.trees.timbre,
+      (v) => {
+        r.trees.timbre = v;
+        changed();
+      },
+      parent,
+    );
+    slider(panel, '明暗 Hz', r.trees, 'toneHz', 600, 3000, 10, changed, parent);
+    slider(panel, '音高範圍', r.trees, 'range', 0, 1, 0.01, changed, parent);
+    slider(panel, '同時幾株（0 = 跟熱度）', r.trees, 'maxActive', 0, 6, 1, changed, parent);
+    slider(panel, '密度', r.trees, 'density', 0.2, 2, 0.05, changed, parent);
+    for (const [name, key] of [
+      ['喉音：筆按著時', 'throat'],
+      ['暗鑼：往上換到層 2、3 時', 'gong'],
+      ['口簧：只在層 3', 'harp'],
+      ['吸入：換層前一拍', 'inhale'],
+      ['枯聲：枝斷、一株枯完', 'crack'],
+      ['呼吸：層 1 以上', 'breath'],
+      ['人聲點綴：層 2 以上', 'sprinkle'],
+    ] as const) {
+      onVol(name, r.extras[key]);
+    }
   }
 
   function renderSpecies(parent: HTMLElement) {

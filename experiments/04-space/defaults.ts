@@ -223,7 +223,8 @@ export const defaultState = (): State => ({
     volume: 0.8, // 音量（0–1）
     engine: 'botanica', // 'basic' 原本 / 'botanica' Botanica
     botanica: {
-      // 面板上按「明」「暗」時，調和鼓的開關會被換成那個氣氛的預設（明 → C、鼓開；暗 → A、鼓關）
+      // 「明」＝Botanica（下面這些設定）；「暗」＝ritual 引擎（設定在下面的 ritual）
+      // 面板上按「明」「暗」時，調會被換成那個氣氛的預設（明 → C；暗 → A）
       mood: 'dark', // 'light' 明 / 'dark' 暗
       key: 'A', // 調（暗：選的是小調主音）
       randomness: 0.7, // 隨機幅度（0–1）
@@ -237,7 +238,6 @@ export const defaultState = (): State => ({
         lowpassHz: 3000, // 顆粒低通 Hz（太刺耳就往下拉）（500–12000）
       },
       drips: { enabled: true, volume: 0.6 }, // 偶發：水滴、glitch
-      drums: { enabled: false, volume: 0.5 }, // 鼓：畫得越熱鬧越近（暗預設關）
       piano: { enabled: true, volume: 0.5 }, // 鋼琴：熱起來時隨手彈
       bass: { enabled: true, volume: 0.6 }, // 低音：跟著和弦（暗）
       chop: { enabled: true, volume: 0.5 }, // 切碎：glitch 當節奏（暗）
@@ -253,6 +253,48 @@ export const defaultState = (): State => ({
         enabled: true, // 開
         maxActive: 0, // 同時幾株（0 = 跟熱度）（0–6）
         density: 1, // 密度（0.2–2）
+      },
+    },
+    // 「暗」：ritual 引擎（重低音、律動）。數值等於 src/sound/ritual/params.ts 的 defaultRitualParams，
+    // 只有「人聲點綴」預設開（那邊預設關）
+    ritual: {
+      pattern: 'auto', // 型：'auto' 自動（從無聲出來時抽）/ 'roll' 滾（100 bpm）/ 'sink' 沉（80 bpm）
+      forceLayer: null, // 鎖層（除錯）：null 跟熱度 / 0 無聲 / 1 / 2 / 3
+      lowpassHz: 3500, // 總低通 Hz（1500–6000）
+      hitLength: 1, // 重擊長度（倍）（0.5–2）
+      // 層門檻：熱度到多少往上一層
+      layers: {
+        l2: 0.3, // 往上到層 2（0.05–1）
+        l3: 0.6, // 面板沒有：往上到層 3，執行時跟著「此種 › 翻面門檻」走
+        margin: 0.1, // 往下的遲滯（0–0.3）
+        floor: 0.05, // 退到無聲（層 1 熱度低於這個）（0–0.3）
+      },
+      // 以下每一路：enabled = 開，volume = 音量（0–1.5）
+      body: { enabled: true, volume: 1 }, // 低頻身體（D2 的重擊）
+      sub: { enabled: true, volume: 1 }, // 超低（D1）
+      harm: { enabled: true, volume: 1 }, // 泛音（重擊的中頻）
+      backbeat: { enabled: true, volume: 1 }, // 反拍
+      drone: { enabled: true, volume: 1 }, // 低鳴（層 1 以上）
+      bed: { enabled: true, volume: 1 }, // 風底（無聲時也在）
+      // 樹聲：一株一個 2 小節的動機
+      trees: {
+        enabled: true, // 開
+        volume: 1, // 音量（0–1.5）
+        timbre: 'yin', // 音色：'yin' 吟 / 'wood' 木 / 'bell' 暗鐘 / 'human' 人
+        toneHz: 3000, // 明暗 Hz（600–3000）
+        range: 0.5, // 音高範圍（0 → ±6 半音、1 → ±12）（0–1）
+        maxActive: 0, // 同時幾株（0 = 跟熱度）（0–6）
+        density: 1, // 密度（0.2–2）
+      },
+      // 特別聲音：enabled = 開，volume = 音量（0–1.5）
+      extras: {
+        throat: { enabled: true, volume: 1 }, // 喉音：筆按著時，筆速決定母音張多開
+        gong: { enabled: true, volume: 1 }, // 暗鑼：往上換到層 2、層 3 的小節線
+        harp: { enabled: false, volume: 1 }, // 口簧：只在層 3
+        inhale: { enabled: false, volume: 1 }, // 吸入：要換層的那一小節，換之前漸強一拍
+        crack: { enabled: false, volume: 1 }, // 枯聲：枝斷、一株枯完
+        breath: { enabled: true, volume: 1 }, // 呼吸：層 1 以上，兩小節一吸一吐
+        sprinkle: { enabled: true, volume: 1 }, // 人聲點綴：層 2 以上點在反拍之間（04 預設開）
       },
     },
   },

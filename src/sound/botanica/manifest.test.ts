@@ -13,7 +13,6 @@ const ROLES: SampleRole[] = [
   'glitch',
   'drip',
   'glitchfx',
-  'kit',
   'perc',
   'keys',
   'ostr',
@@ -36,15 +35,13 @@ test('源調照原檔名：swell 1–2 是 Db，glitchfx 1–6 是 F', () => {
   expect(sampleById('glitchfx-07')?.sourceKey).toBe('C');
 });
 
-test('鼓組、打擊有 BPM；鋼琴有 MIDI 音高與下載網址', () => {
-  expect(samplesByRole('kit').length).toBe(13);
+test('打擊有 BPM；鋼琴有 MIDI 音高與下載網址', () => {
   expect(samplesByRole('perc').length).toBe(21);
   expect(samplesByRole('keys').length).toBe(17);
-  for (const s of [...samplesByRole('kit'), ...samplesByRole('perc')]) {
+  for (const s of samplesByRole('perc')) {
     expect(s.bpm).toBeGreaterThanOrEqual(70);
     expect(s.bpm).toBeLessThanOrEqual(120);
   }
-  expect(sampleById('kit-05')?.bpm).toBe(86);
   expect(sampleById('perc-17')?.bpm).toBe(100);
   const keys = samplesByRole('keys');
   expect(keys.map((k) => k.midi)).toEqual([

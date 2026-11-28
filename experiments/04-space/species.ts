@@ -32,6 +32,8 @@ export interface Grower {
   step(nowMs: number): Growth3DEvent[];
   /** 停止生長：之後停在這一刻的樣子、不再發事件（之後才枯） */
   stopGrowing(nowMs: number): void;
+  /** 長到幾成（0..1，照出生後的時間；停了就停在那一刻）：換聲音引擎時補格子用 */
+  grown(nowMs: number): number;
   dispose(): void;
 }
 
@@ -204,6 +206,8 @@ export class GrassView implements Grower {
   private readonly start: number;
   private spawned = 0;
   private frozenAt: number | null = null;
+  /** 最後一片草葉長完（出生後幾 ms） */
+  private readonly endAt: number;
 
   constructor(
     private readonly blades: GrassBlade[],
@@ -211,6 +215,7 @@ export class GrassView implements Grower {
     tint?: THREE.Color,
   ) {
     this.start = nowMs;
+    this.endAt = Math.max(0, ...blades.map((b) => b.delay)) + 900;
     this.mesh = instanced(BLADE, matPlain(0.75), blades.length);
     this.mesh.count = blades.length;
     blades.forEach((b, i) => {
@@ -230,6 +235,11 @@ export class GrassView implements Grower {
 
   stopGrowing(nowMs: number): void {
     this.frozenAt ??= nowMs;
+  }
+
+  grown(nowMs: number): number {
+    const t = (this.frozenAt ?? nowMs) - this.start;
+    return Math.min(1, Math.max(0, t / this.endAt));
   }
 
   step(nowMs: number): Growth3DEvent[] {
@@ -330,6 +340,11 @@ export class LilyView implements Grower {
 
   stopGrowing(nowMs: number): void {
     this.frozenAt ??= nowMs;
+  }
+
+  grown(nowMs: number): number {
+    const t = (this.frozenAt ?? nowMs) - this.start;
+    return Math.min(1, Math.max(0, t / this.endAt));
   }
 
   step(nowMs: number): Growth3DEvent[] {
@@ -470,6 +485,11 @@ export class StockView implements Grower {
 
   stopGrowing(nowMs: number): void {
     this.frozenAt ??= nowMs;
+  }
+
+  grown(nowMs: number): number {
+    const t = (this.frozenAt ?? nowMs) - this.start;
+    return Math.min(1, Math.max(0, t / this.endAt));
   }
 
   step(nowMs: number): Growth3DEvent[] {
@@ -627,6 +647,11 @@ export class LilacView implements Grower {
 
   stopGrowing(nowMs: number): void {
     this.frozenAt ??= nowMs;
+  }
+
+  grown(nowMs: number): number {
+    const t = (this.frozenAt ?? nowMs) - this.start;
+    return Math.min(1, Math.max(0, t / this.endAt));
   }
 
   step(nowMs: number): Growth3DEvent[] {

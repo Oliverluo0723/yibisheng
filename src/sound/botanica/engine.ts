@@ -3,6 +3,7 @@
 // 這個檔不 import Tone.js；聲音全部透過 deps 裡的層發出，所以可以用假的層測。
 import { mulberry32 } from '../../growth/rng';
 import type { GrowthEvent } from '../../growth/types';
+import type { Gesture } from '../../strokes/gesture';
 import type { StrokePoint } from '../../strokes/types';
 import type { PlantInfo, SoundEngine, WitherEvent } from '../engine';
 import {
@@ -25,7 +26,7 @@ import {
   type Register,
   toRelativeMajor,
 } from '../theory/chords';
-import { drumLevels, HEAT_BUMP, Heat } from '../theory/heat';
+import { HEAT_BUMP, Heat } from '../theory/heat';
 import { type KeyName, keyPitchClass, keyShift, relativeMajor } from '../theory/keys';
 import { brokenChord, cluster, makePhrase, phraseGapMs } from '../theory/phrase';
 import { grainCategory } from '../theory/register';
@@ -37,7 +38,6 @@ import type {
   BloomLayer,
   ClockDep,
   DripLayer,
-  DrumLayer,
   GrainLayer,
   Layer,
   PadLayer,
@@ -69,7 +69,6 @@ export type EngineDeps = {
   bloom: BloomLayer;
   grains: GrainLayer;
   drips: DripLayer;
-  drums: DrumLayer;
   piano: PianoLayer;
   pad: PadLayer;
   /** 暗：合成低音 */
@@ -150,10 +149,10 @@ export class BotanicaEngine implements SoundEngine {
   private padTimes: number[] = [];
   /** 枝斷的聲音至少隔這麼久（ms）：一株全枯時幾十條枝擠在幾秒內斷，不能每條都響 */
   private lastBranchSoundAt = Number.NEGATIVE_INFINITY;
-  /** 最近放開的植物的聲音：決定鼓與鋼琴的份量 */
+  /** 最近放開的植物的聲音：決定鋼琴的份量 */
   private voice: Voice = voiceFor(undefined);
-  private mix = { drums: 1, piano: 1 };
-  /** 這次的速度：從「鼓組與打擊都有 loop 可配」的速度裡抽 */
+  private mix = { piano: 1 };
+  /** 這次的速度：從打擊 loop 有的速度裡抽 */
   readonly bpm: number;
   /** 暗：四段起伏 */
   private readonly machine: StageMachine;
@@ -170,7 +169,7 @@ export class BotanicaEngine implements SoundEngine {
     this.treesWereOn = params.trees.enabled;
     const loopInfo = (role: SampleRole) =>
       samplesByRole(role).flatMap((s) => (s.bpm ? [{ id: s.id, bpm: s.bpm }] : []));
-    const choices = tempoChoices(loopInfo('kit'), loopInfo('perc'));
+    const choices = tempoChoices(loopInfo('perc'));
     this.bpm = choices[Math.floor(this.rng() * choices.length)] ?? 100;
     this.machine = new StageMachine(this.rng, params.arc);
     this.lastMood = params.mood;
@@ -206,7 +205,7 @@ export class BotanicaEngine implements SoundEngine {
     return this.externalHeat ?? this.heatState.value(nowMs);
   }
 
-  /** 畫面那份熱度（筆重枝葉輕）；null = 回到引擎自己的。鼓、鋼琴、合唱都用它 */
+  /** 畫面那份熱度（筆重枝葉輕）；null = 回到引擎自己的。鋼琴、合唱都用它 */
   setHeat(h: number | null): void {
     this.externalHeat = h;
   }
@@ -221,7 +220,6 @@ export class BotanicaEngine implements SoundEngine {
     if (this.dark) this.deps.output?.setTone?.(STAGE_TONE_HZ.still, 0.3);
     this.deps.output?.setVolume(this.muted ? 0 : this.volume);
     this.deps.bed.start();
-    this.deps.drums.start(this.bpm);
     this.deps.piano.start(this.bpm);
     if (this.timer === null) this.timer = setInterval(() => this.poll(), POLL_MS);
     this.stopTick ??= this.deps.clock.everySixteenth((time, s, bar) =>
@@ -269,6 +267,28 @@ export class BotanicaEngine implements SoundEngine {
     if (r.colour === 'none' || now - this.lastBloomAt < BLOOM_GAP_MS) return;
     // 弦樂墊讓位只對俳句（其他植物、俳句關著時照舊）
     if (this.bloomWith(r, this.treesOn(voiceName))) this.lastBloomAt = now;
+  }
+
+  /**
+   * 安靜登記一株已經在畫面上的植物（04 從別的引擎切過來時）：押花樹進合唱，但不綻放、不推熱度、
+   * 不算活動。grown01＝長到幾成（照比例點亮格子；長完的株不會再送 onGrowth），再照 wither01 熄格；
+   * 枯到 1 的只是不登記，不響尾音。其他植物不走合唱，什麼都不做。
+   */
+  adoptPlant(
+    id: number,
+    seed: number,
+    gesture: Gesture,
+    grown01: number,
+    wither01: number,
+    voiceName?: string,
+  ): void {
+    if (!this.treesOn(voiceName) || wither01 >= 1) return;
+    const tv = this.choir.add(id, seed, gesture, this.deps.now());
+    this.everTree.add(id);
+    const s = this.pick(tv.role);
+    if (s) this.treeSamples.set(id, s);
+    this.choir.grow(id, grown01);
+    if (wither01 > 0) this.choir.witherTo(id, wither01);
   }
 
   /** 照配方的顏色綻放；回傳有沒有真的出聲。yield = 弦樂墊要不要讓位 */
@@ -600,14 +620,11 @@ export class BotanicaEngine implements SoundEngine {
     if (s) this.deps.drips.drip(s.id);
   }
 
-  /** 閒置偶發、鼓的音量、鋼琴的下一句；start() 之後每 500 ms 自動呼叫一次。 */
+  /** 閒置偶發、鋼琴的下一句；start() 之後每 500 ms 自動呼叫一次。 */
   poll(nowMs = this.deps.now()): void {
     const h = this.heat(nowMs);
-    // 鼓與鋼琴的份量滑向最近放開的植物
-    this.mix.drums += (this.voice.drums - this.mix.drums) * 0.5;
+    // 鋼琴的份量滑向最近放開的植物
     this.mix.piano += (this.voice.piano - this.mix.piano) * 0.5;
-    const d = drumLevels(h);
-    this.deps.drums.setLevels(d.perc * this.mix.drums, d.kit * this.mix.drums, d.lowpassHz);
     this.pianoTick(nowMs, h * this.mix.piano);
     const ev = this.idle.poll(nowMs);
     if (ev === 'drip') this.onPlantDone();
@@ -646,7 +663,6 @@ export class BotanicaEngine implements SoundEngine {
       ['bloom', this.deps.bloom],
       ['grains', this.deps.grains],
       ['drips', this.deps.drips],
-      ['drums', this.deps.drums],
       ['piano', this.deps.piano],
       ['pad', this.deps.pad],
       ['bass', this.deps.bass],
@@ -689,8 +705,8 @@ export class BotanicaEngine implements SoundEngine {
     this.timer = null;
     this.stopTick?.();
     this.stopTick = null;
-    const { bed, bloom, grains, drips, drums, piano, pad, bass, chop } = this.deps;
-    for (const l of [bed, bloom, grains, drips, drums, piano, pad, bass, chop]) l.dispose();
+    const { bed, bloom, grains, drips, piano, pad, bass, chop } = this.deps;
+    for (const l of [bed, bloom, grains, drips, piano, pad, bass, chop]) l.dispose();
     this.deps.output?.dispose();
   }
 

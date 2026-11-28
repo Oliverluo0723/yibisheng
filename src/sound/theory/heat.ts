@@ -38,18 +38,3 @@ export class Heat {
     return this.energy * 0.5 ** (dt / this.halfLifeMs);
   }
 }
-
-export function smoothstep(lo: number, hi: number, x: number): number {
-  const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
-  return t * t * (3 - 2 * t);
-}
-
-/** 熱度 → 鼓的音量（0..1）與低通：三成後打擊、六成後鼓組，越熱越近 */
-export function drumLevels(heat: number): { perc: number; kit: number; lowpassHz: number } {
-  const open = Math.min(1, Math.max(0, (heat - 0.3) / 0.7));
-  return {
-    perc: smoothstep(0.3, 0.45, heat),
-    kit: smoothstep(0.6, 0.75, heat),
-    lowpassHz: 600 * (12000 / 600) ** open,
-  };
-}

@@ -16,8 +16,6 @@ test('每個聲音的資料都合理', () => {
     expect(v.grains.roles.length).toBe(3);
     expect(v.grains.gainDb).toBeLessThanOrEqual(0);
     expect(v.grains.density).toBeGreaterThan(0);
-    expect(v.drums).toBeGreaterThanOrEqual(0);
-    expect(v.drums).toBeLessThanOrEqual(1);
     expect(v.piano).toBeGreaterThanOrEqual(0);
     expect(v.piano).toBeLessThanOrEqual(1);
   }

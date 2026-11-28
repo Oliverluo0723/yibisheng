@@ -9,13 +9,13 @@ import { Bass } from './layers/bass';
 import { Bed } from './layers/bed';
 import { Bloom } from './layers/bloom';
 import { Drips } from './layers/drips';
-import { Drums } from './layers/drums';
 import { Grains } from './layers/grains';
 import { Pad } from './layers/pad';
 import { Piano } from './layers/piano';
 import type { SampleRole } from './manifest';
 import type { BotanicaParams } from './params';
 
+export { Loader } from './audio/loader';
 export { BotanicaEngine } from './engine';
 export { type BotanicaParams, freshBotanicaParams } from './params';
 
@@ -29,7 +29,6 @@ const LOAD_ORDER: readonly SampleRole[] = [
   'ostr',
   'keys',
   'perc',
-  'kit',
   'piano',
   'swell',
   'drip',
@@ -38,12 +37,23 @@ const LOAD_ORDER: readonly SampleRole[] = [
   'clarinet',
 ];
 
-export function createBotanicaEngine(params: BotanicaParams): BotanicaEngine {
+export type BotanicaOpts = {
+  /**
+   * 素材：04 在明暗之間切換時每次都新建引擎，傳同一份進來就不用每次重載、重新解碼。
+   * Loader 只存解碼好的 buffer，引擎 dispose 時不會動它。
+   */
+  loader?: Loader;
+};
+
+export function createBotanicaEngine(
+  params: BotanicaParams,
+  opts: BotanicaOpts = {},
+): BotanicaEngine {
   const seed = Date.now();
   const layerRng = mulberry32(seed ^ 0x9e3779b9);
   let bus: Bus | null = null;
   let clock: Clock | null = null;
-  const loader = new Loader();
+  const loader = opts.loader ?? new Loader();
   // Tone 的節點要等 AudioContext 起來才建（瀏覽器規定使用者互動後才能出聲），
   // 所以層用延遲建立的代理包起來：start() 之前呼叫都是 no-op。
   let layers: {
@@ -51,7 +61,6 @@ export function createBotanicaEngine(params: BotanicaParams): BotanicaEngine {
     bloom: Bloom;
     grains: Grains;
     drips: Drips;
-    drums: Drums;
     piano: Piano;
     pad: Pad;
     bass: Bass;
@@ -61,7 +70,6 @@ export function createBotanicaEngine(params: BotanicaParams): BotanicaEngine {
     bus = new Bus();
     clock = new Clock();
     layers = {
-      drums: new Drums(bus, loader, clock, layerRng),
       piano: new Piano(bus, loader, clock, layerRng),
       pad: new Pad(bus, loader),
       bed: new Bed(bus, loader, layerRng),
@@ -105,13 +113,6 @@ export function createBotanicaEngine(params: BotanicaParams): BotanicaEngine {
       setVolume: (v) => layers?.drips.setVolume(v),
       dispose: () => layers?.drips.dispose(),
     },
-    drums: {
-      start: (bpm) => layers?.drums.start(bpm),
-      setLevels: (p, k, lp) => layers?.drums.setLevels(p, k, lp),
-      setEnabled: (b) => layers?.drums.setEnabled(b),
-      setVolume: (v) => layers?.drums.setVolume(v),
-      dispose: () => layers?.drums.dispose(),
-    },
     piano: {
       start: (bpm) => layers?.piano.start(bpm),
       phrase: (n) => layers?.piano.phrase(n),
@@ -148,7 +149,14 @@ export function createBotanicaEngine(params: BotanicaParams): BotanicaEngine {
       setVolume: (v) => bus?.setMasterVolume(v),
       cut: (at, d) => bus?.cut(at, d),
       setTone: (hz, r) => bus?.setTone(hz, r),
-      dispose: () => bus?.dispose(),
+      // 引擎的 dispose 先收掉各層與拍子回呼；Transport 在這裡停下並歸 0，換上的下一個引擎從第 0 格開始
+      dispose: () => {
+        clock?.stop();
+        clock = null;
+        bus?.dispose();
+        bus = null;
+        layers = null;
+      },
     },
   });
 }
