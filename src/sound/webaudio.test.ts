@@ -8,3 +8,7 @@ test('onGrowth before start is a no-op', () => {
   expect(() => e.setVolume(0.5)).not.toThrow();
   expect(() => e.onStrokePoint({ x: 0, y: 0, t: 0 })).not.toThrow();
 });
+
+test('還沒 start：沒有可以錄的輸出', () => {
+  expect(new WebAudioEngine(1).outputStream()).toBeNull();
+});

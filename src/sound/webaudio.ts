@@ -14,6 +14,8 @@ export class WebAudioEngine implements SoundEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private wet: GainNode | null = null;
+  /** 錄影用的出口（第一次 outputStream() 才建） */
+  private out: MediaStreamAudioDestinationNode | null = null;
   private volume = 0.8;
   private lastNoteAt = -Infinity;
   private readonly rng: () => number;
@@ -71,6 +73,16 @@ export class WebAudioEngine implements SoundEngine {
     const peak = e.kind === 'leaf' ? 0.1 : 0.18;
     const release = e.kind === 'leaf' ? 0.9 : 1.8;
     this.playNote(midiToHz(Math.min(96, midi)), peak, release, e.x);
+  }
+
+  /** 這個引擎的輸出，給錄影用；start() 之前是 null。同一條串流重複拿都是同一個 */
+  outputStream(): MediaStream | null {
+    if (!this.ctx || !this.master) return null;
+    if (!this.out) {
+      this.out = this.ctx.createMediaStreamDestination();
+      this.master.connect(this.out);
+    }
+    return this.out.stream;
   }
 
   setVolume(v: number): void {
