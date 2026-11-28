@@ -55,3 +55,13 @@ test('TARGETS 是 spec §9 的六列', () => {
     [9, 14],
   ]);
 });
+
+test('judge 只判頻段：RMS 與波峰因數只記錄、算通過（演出那一種情況，ritual-show 設計 §5）', () => {
+  const rows = judge({ bands: [46, 46, 7.5, 0.5], rmsDb: -20, crestDb: 20 }, { bandsOnly: true });
+  expect(rows.map((r) => r.pass)).toEqual([true, true, true, true, true, true]);
+  expect(rows.map((r) => r.recordOnly ?? false)).toEqual([false, false, false, false, true, true]);
+  expect(rows[4]?.value).toBe(-20);
+  expect(
+    judge({ bands: [30, 60, 7.5, 0.5], rmsDb: -11, crestDb: 12 }, { bandsOnly: true })[0]?.pass,
+  ).toBe(false);
+});

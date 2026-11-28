@@ -5,6 +5,18 @@ import type { TreeTimbre } from './types';
 
 export type Toggle = { enabled: boolean; volume: number };
 
+/** 演出（ritual-show 設計 §4.6） */
+export type ShowParams = {
+  /** 開＝走段落（序 起 推 滿 破 收）；關＝原本的行為（層跟熱度、基本變體、音量平） */
+  enabled: boolean;
+  /** 0..1：音量與明暗的起伏幅度；0＝各段都是 0 dB、明暗 1，只剩型與根音的變化 */
+  dynamics: number;
+  /** 停手幾秒開始收（§4.7）：之後每 2 小節退一段到無聲，熱度多高都一樣 */
+  idleSec: number;
+  /** 抄近路：熱度過翻面門檻（l3）時，序 2 小節就進推、推一句就進滿（最快第 6 小節；關＝第 20 小節） */
+  quick: boolean;
+};
+
 export type ExtraName = 'throat' | 'gong' | 'harp' | 'inhale' | 'crack' | 'breath' | 'sprinkle';
 
 export type RitualParams = {
@@ -12,8 +24,9 @@ export type RitualParams = {
   lowpassHz: number;
   /** 'auto'＝從無聲出來時抽 */
   pattern: 'auto' | PatternId;
-  /** 鎖在某一層（除錯）；null＝跟熱度 */
+  /** 鎖在某一層（除錯）；null＝跟熱度。鎖著時不走段落 */
   forceLayer: Layer | null;
+  show: ShowParams;
   layers: LayerOpts;
   /** 重擊長度倍率（乘在型的長度倍率上） */
   hitLength: number;
@@ -44,6 +57,7 @@ export const defaultRitualParams: RitualParams = {
   lowpassHz: 3500,
   pattern: 'auto',
   forceLayer: null,
+  show: { enabled: true, dynamics: 1, idleSec: 6, quick: true },
   layers: { ...defaultLayerOpts },
   hitLength: 1,
   body: on(),

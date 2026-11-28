@@ -19,6 +19,9 @@ const SUB_BASE = 0.35;
 const HARM_BASE = 0.35;
 const HARM_DRIVE = 5;
 const HARM_DMAX = 12;
+/** 泛音層的帶通（Hz）：身體過 tanh 之後只留這一段；演出換根音時整段跟著移 */
+const HARM_HP_HZ = 150;
+const HARM_LP_HZ = 600;
 /** 起音的敲擊聲（1.7 → 1.1 kHz、約 10 ms），補 1–3 kHz；跟 body 那一路 */
 const CLICK_AMP = 0.5;
 /** 反拍：700 Hz 的噪音身體、180 Hz 的短鼓身、1.9 kHz 的「啪」 */
@@ -45,8 +48,18 @@ export class Hits implements HitVoice {
   // 泛音層：身體過 tanh 後只留 150–600 Hz，筆電喇叭才聽得到
   private readonly harmDrive = new Tone.Gain(HARM_DRIVE / HARM_DMAX);
   private readonly harmShaper = new Tone.WaveShaper((x) => Math.tanh(HARM_DMAX * x), 8192);
-  private readonly harmHP = new Tone.Filter({ frequency: 150, type: 'highpass', rolloff: -24 });
-  private readonly harmLP = new Tone.Filter({ frequency: 600, type: 'lowpass', rolloff: -24 });
+  private readonly harmHP = new Tone.Filter({
+    frequency: HARM_HP_HZ,
+    type: 'highpass',
+    rolloff: -24,
+  });
+  private readonly harmLP = new Tone.Filter({
+    frequency: HARM_LP_HZ,
+    type: 'lowpass',
+    rolloff: -24,
+  });
+  /** 現在的根音（相對 D 的半音）：泛音層的帶通只在換根音時重設 */
+  private semi = 0;
   private readonly harmVol = new Tone.Gain(HARM_BASE);
   private readonly clickVol = new Tone.Gain(CLICK_AMP);
 
@@ -96,15 +109,27 @@ export class Hits implements HitVoice {
   /**
    * 一下低頻重擊：2 ms 起 → 120 ms 到 −10 dB → 400 ms 到 −20 dB → 750 ms 到 −50 dB → 800 ms 歸零，
    * 時間都乘 lenMul（型的長度倍率 × 面板的重擊長度）。
+   * semi＝根音（相對 D 的半音，演出用）：身體（正弦＋三角波）跟著移；泛音層是身體過 tanh 來的，
+   * 它的帶通（150–600 Hz）也一起乘同一個倍率，整個音色平移——帶通不動的話，身體到 G2、A2 時
+   * 飽和後的基頻會漏過 150 Hz 的高通，150 Hz 以下多出一大塊（離線驗收頁量到 61％，範圍 38–52）。
+   * 超低 D1 留在原位（移了會掉出喇叭的範圍），敲擊聲也不移。
    */
-  low(at: number, vel: number, lenMul: number): void {
+  low(at: number, vel: number, lenMul: number, semi = 0): void {
     const t = at;
     const L = Number.isFinite(lenMul) && lenMul > 0 ? lenMul : 1;
     const v = Math.min(1, Math.max(0, vel));
     if (v <= 0) return;
+    const st = Number.isFinite(semi) ? semi : 0;
+    const ratio = 2 ** (st / 12);
+    const bodyHz = BODY_HZ * ratio;
+    if (st !== this.semi) {
+      this.semi = st;
+      this.harmHP.frequency.setValueAtTime(HARM_HP_HZ * ratio, t);
+      this.harmLP.frequency.setValueAtTime(HARM_LP_HZ * ratio, t);
+    }
     for (const [f, hz] of [
-      [this.body.frequency, BODY_HZ],
-      [this.bodyTri.frequency, BODY_HZ],
+      [this.body.frequency, bodyHz],
+      [this.bodyTri.frequency, bodyHz],
       [this.sub.frequency, SUB_HZ],
     ] as const) {
       f.cancelScheduledValues(t);

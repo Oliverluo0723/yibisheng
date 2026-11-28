@@ -1,5 +1,7 @@
 // 離線驗收頁：把 ritual 引擎真正的音訊圖用 OfflineAudioContext 算 16 小節，量頻段比例、RMS、波峰因數
 // （spec §9）。頁面載入就自己跑，不出聲、不需要點擊。結果寫在頁面與 window.__check。
+// 前三種情況鎖層量（鎖層＝不走段落）；第四種是演出開著、從無聲算 48 小節、跳過前 16 小節，
+// 只判頻段，RMS 與波峰因數只記錄（ritual-show 設計 §5）。
 import * as Tone from 'tone';
 import { Loader } from '../../src/sound/botanica/audio/loader';
 import { SLICE_FILES } from '../../src/sound/ritual/audio/slices';
@@ -30,16 +32,35 @@ declare global {
   }
 }
 
-type CaseDef = { name: string; pattern: PatternId; layer: Layer; energies: number[] };
+type CaseDef = {
+  name: string;
+  pattern: PatternId;
+  /** 鎖在這一層；null＝不鎖、演出開著 */
+  layer: Layer | null;
+  energies: number[];
+  /** 算幾小節、跳過前幾小節（預設 16、4） */
+  bars?: number;
+  skip?: number;
+};
 
 const CASES: CaseDef[] = [
   { name: '滾・層 3・兩株（吟）', pattern: 'roll', layer: 3, energies: [0.05, 0.2] },
   { name: '沉・層 3・兩株（吟）', pattern: 'sink', layer: 3, energies: [0.05, 0.2] },
   { name: '滾・層 2・沒有樹', pattern: 'roll', layer: 2, energies: [] },
+  // 型固定成滾：自動抽的話事先不知道速度，算不出要算幾秒
+  {
+    name: '演出・滾・熱度 0.9・兩株（吟）',
+    pattern: 'roll',
+    layer: null,
+    energies: [0.05, 0.2],
+    bars: 48,
+    skip: 16,
+  },
 ];
 const SAMPLE_RATE = 44100;
-const BARS = 16;
-const SKIP_BARS = 4;
+/** 沒寫的情況：算 16 小節、跳過前 4 小節 */
+const DEFAULT_BARS = 16;
+const DEFAULT_SKIP = 4;
 /** 每株的種子（固定，結果可重現） */
 const TREE_SEEDS = [7, 23];
 /** 一個情況算超過這麼久就當卡住（ms） */
@@ -118,7 +139,8 @@ function draw(): void {
     const body = document.createElement('tbody');
     for (const r of c.rows) {
       const tr = document.createElement('tr');
-      const cells = [r.name, fmt(r.value), `${r.min} 到 ${r.max}`, r.pass ? '通過' : '不通過'];
+      const verdict = r.recordOnly ? '只記錄' : r.pass ? '通過' : '不通過';
+      const cells = [r.name, fmt(r.value), `${r.min} 到 ${r.max}`, verdict];
       for (const text of cells) {
         const td = document.createElement('td');
         td.textContent = text;
@@ -190,13 +212,19 @@ async function renderOffline(
 async function runCase(c: CaseDef, loader: Loader, slices: SliceBank): Promise<CaseResult> {
   const bpm = PATTERNS[c.pattern].bpm;
   const barSec = (60 / bpm) * 4;
-  const seconds = BARS * barSec;
-  log(`「${c.name}」開始：${bpm} bpm、${BARS} 小節＝${seconds.toFixed(2)} 秒`);
+  const bars = c.bars ?? DEFAULT_BARS;
+  const skip = c.skip ?? DEFAULT_SKIP;
+  const show = c.layer === null;
+  const seconds = bars * barSec;
+  log(`「${c.name}」開始：${bpm} bpm、${bars} 小節＝${seconds.toFixed(2)} 秒`);
+  /** 演出：每小節的段（拍子回呼裡記，晚小節線一格，引擎那一格已經換好段） */
+  const walk: string[] = [];
   const started = performance.now();
   const buffer = await renderOffline(seconds, async () => {
     const params = freshRitualParams();
     params.pattern = c.pattern;
     params.forceLayer = c.layer;
+    params.show.enabled = show;
     for (const name of MUTE) {
       if (name in params.extras) params.extras[name as keyof typeof params.extras].enabled = false;
       else (params[name as Exclude<MixName, keyof typeof params.extras>] as Toggle).enabled = false;
@@ -218,6 +246,16 @@ async function runCase(c: CaseDef, loader: Loader, slices: SliceBank): Promise<C
         id,
       );
     });
+    if (show) {
+      Tone.getTransport().scheduleRepeat(
+        () => {
+          const root = engine.root === 0 ? '' : `${engine.root}`;
+          walk.push(`${engine.retreating ? '收' : ''}${engine.section ?? '-'}${root}`);
+        },
+        '1m',
+        '16n',
+      );
+    }
     log(`  圖建好了：${c.energies.length} 株、transport ${Tone.getTransport().state}`);
     return () => {
       const t = Tone.getTransport();
@@ -237,8 +275,8 @@ async function runCase(c: CaseDef, loader: Loader, slices: SliceBank): Promise<C
   const [left, right] = Array.isArray(chans) ? chans : [chans, chans];
   if (!left) throw new Error('算出來的 buffer 沒有聲道');
   const r = right ?? left;
-  const from = Math.round(SKIP_BARS * barSec * buffer.sampleRate);
-  const to = Math.min(left.length, Math.round(BARS * barSec * buffer.sampleRate));
+  const from = Math.round(skip * barSec * buffer.sampleRate);
+  const to = Math.min(left.length, Math.round(bars * barSec * buffer.sampleRate));
   const mono = new Float32Array(Math.max(0, to - from));
   let peak = 0;
   let peakAt = 0;
@@ -253,13 +291,14 @@ async function runCase(c: CaseDef, loader: Loader, slices: SliceBank): Promise<C
   let fullPeak = 0;
   for (const v of left) fullPeak = Math.max(fullPeak, Math.abs(v));
   log(
-    `  量第 ${SKIP_BARS + 1}–${BARS} 小節：${mono.length} 個樣本；峰值 ${peak.toFixed(4)}` +
+    `  量第 ${skip + 1}–${bars} 小節：${mono.length} 個樣本；峰值 ${peak.toFixed(4)}` +
       `（${(20 * Math.log10(peak || 1e-10)).toFixed(1)} dBFS，在 ${peakAt.toFixed(2)} 秒）；` +
       `整段左聲道峰值 ${fullPeak.toFixed(4)}`,
   );
   if (peak === 0) throw new Error('量的那一段全是 0（沒有出聲）');
   const m = measure(mono, buffer.sampleRate);
-  const rows = judge(m);
+  if (show) log(`  每小節的段（根音相對 D 的半音）：${walk.join(' ')}`);
+  const rows = judge(m, { bandsOnly: show });
   log(
     `  頻段 ${m.bands.map((b) => b.toFixed(2)).join('／')}%、RMS ${m.rmsDb.toFixed(1)}、` +
       `波峰因數 ${m.crestDb.toFixed(1)}；${

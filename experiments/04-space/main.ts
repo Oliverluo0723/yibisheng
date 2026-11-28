@@ -805,10 +805,20 @@ const heatEl = {
 let heatShown = -1;
 let dryShown = -1;
 let stageShown: string | null = null;
-/** 熱度條後面的字：只有「暗」（ritual）才有，無聲／層 N・滾／層 N・沉 */
+/** 熱度條後面的字：只有「暗」（ritual）才有。演出在走：無聲／序・滾／推・滾 F／破／收・滾…；演出關掉或鎖層：層 N・滾 */
 function soundStage(): string | null {
   const r = ritual();
-  return heatLabel(r ? { layer: r.layer, pattern: r.pattern } : null);
+  return heatLabel(
+    r
+      ? {
+          layer: r.layer,
+          pattern: r.pattern,
+          section: r.section,
+          root: r.root,
+          retreat: r.retreating,
+        }
+      : null,
+  );
 }
 function renderHeat(h: number, drySeconds: number, stage: string | null) {
   const arc = state.arc;

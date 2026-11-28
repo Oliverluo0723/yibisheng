@@ -38,6 +38,7 @@
     <p class="note">
       用 OfflineAudioContext 把真正的音訊圖算 16 小節（不出聲、不用點），丟掉前 4 小節後量頻段比例、RMS、波峰因數。
       結果也在 <code>window.__check</code>。範圍見 spec §9。
+      前三種鎖層（不走段落）；第四種演出開著，從無聲算 48 小節、丟掉前 16 小節，只判頻段，RMS 與波峰因數只記錄（ritual-show 設計 §5）。
     </p>
     <div id="status">計算中…</div>
     <div id="cases"></div>

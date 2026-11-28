@@ -493,6 +493,11 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       toggle(panel, '開', t, 'enabled', changed, parent);
       slider(panel, '音量', t, 'volume', 0, 1.5, 0.01, changed, parent);
     };
+    section(panel, '演出：序 → 起 → 推 → 滿 → 破，停手就收（關＝層跟熱度、型不變）', parent);
+    toggle(panel, '開', r.show, 'enabled', changed, parent);
+    slider(panel, '起伏幅度（音量、明暗）', r.show, 'dynamics', 0, 1, 0.01, changed, parent);
+    slider(panel, '停手幾秒收', r.show, 'idleSec', 2, 30, 1, changed, parent);
+    toggle(panel, '快點進高潮（熱度過翻面門檻就抄近路）', r.show, 'quick', changed, parent);
     section(panel, '型（從無聲出來時抽；換型就換速度）', parent);
     segmented<'auto' | PatternId>(
       panel,
@@ -508,7 +513,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       },
       parent,
     );
-    section(panel, '鎖層（除錯）', parent);
+    section(panel, '鎖層（除錯；鎖著時不走段落）', parent);
     // 面板的分段鈕只吃字串或數字：-1 代表「跟熱度」（null）
     segmented<-1 | Layer>(
       panel,

@@ -1,7 +1,8 @@
 // RitualEngine：「暗」的新引擎（ritual）。把 SoundEngine 的事件與拍子翻成各聲部的呼叫，
-// 持有唯一的音樂狀態（層、型、每株樹的種子）。起伏只來自使用者畫不畫：層跟著熱度一句一層地升降，
-// 每一層裡面型不變、一直重複（spec §1、§4）。這個檔不 import Tone.js，聲音全部透過 deps 發出，
-// 所以可以用假的聲部測。
+// 持有唯一的音樂狀態（層、型、段落、每株樹的種子）。演出開著（預設）時音樂自己往前走：
+// 序 → 起 → 推 → 滿 → 破 → 再起…，有變體、根音會移、音量與明暗有起伏，熱度是天花板（ritual-show 設計）。
+// 演出關掉或鎖層時是原本的行為：層跟著熱度一句一層地升降，每一層裡面型不變（spec §1、§4）。
+// 這個檔不 import Tone.js，聲音全部透過 deps 發出，所以可以用假的聲部測。
 import { mulberry32 } from '../../growth/rng';
 import type { GrowthEvent } from '../../growth/types';
 import type { Gesture } from '../../strokes/gesture';
@@ -12,6 +13,7 @@ import { HEAT_BUMP, Heat } from '../theory/heat';
 import { type BarResult, LayerMachine } from './layerMachine';
 import type { ExtraName, RitualParams, Toggle } from './params';
 import { backbeatAt, type Hit, type Layer, lowHits, PATTERNS, type PatternId } from './patterns';
+import type { Section, ShowBar } from './show';
 import { treeNote } from './treePitch';
 import {
   type BedVoice,
@@ -89,14 +91,23 @@ export class RitualEngine implements SoundEngine {
   private penAt: number | null = null;
   /** 最近排的那一格（拍子回呼給的 AudioContext 秒、第幾格）：算「離下一個小節線還多久」用 */
   private lastStep: { time: number; sixteenth: number } | null = null;
+  /** 這一小節有沒有反拍（演出：起的前半、收、破沒有；原本＝層 2 以上） */
+  private barBackbeat = true;
+  /** 現在的根音（相對 D 的半音）：低頻重擊與低鳴跟著它 */
+  private rootSemi = 0;
+  private muffled = false;
+  /** 最近送給總線的演出音量與明暗（一樣的不重送） */
+  private sentShow = { gainDb: 0, bright: 1 };
+  /** 最後一次在畫（筆按著在動、放開一筆）的時間（ms）。植物自己在長不算 */
+  private drawnAt = Number.NEGATIVE_INFINITY;
 
   constructor(
     private readonly params: RitualParams,
     private readonly deps: RitualDeps,
   ) {
     const seed = deps.seed ?? Date.now();
-    // 型的抽籤和樹的留白各用一支：樹多樹少不會改變抽到哪個型
-    this.machine = new LayerMachine(mulberry32(seed), params.layers);
+    // 型的抽籤、樹的留白、演出的走法各用一支：樹多樹少、段落怎麼走都不會改變抽到哪個型
+    this.machine = new LayerMachine(mulberry32(seed), params.layers, (seed ^ 0x2c1b3c6d) >>> 0);
     this.choir = new TreeChoir(mulberry32((seed ^ 0x5bd1e995) >>> 0));
   }
 
@@ -110,6 +121,21 @@ export class RitualEngine implements SoundEngine {
 
   get bpm(): number {
     return PATTERNS[this.machine.pattern].bpm;
+  }
+
+  /** 演出現在在哪一段；演出關掉、鎖層、還沒走過任何小節線是 null（熱度條照舊顯示層） */
+  get section(): Section | null {
+    return this.barState?.show?.section ?? null;
+  }
+
+  /** 收：這一句是往下退的那一段 */
+  get retreating(): boolean {
+    return this.barState?.show?.retreat ?? false;
+  }
+
+  /** 根音：相對 D 的半音（0 D、3 F、5 G、7 A、−2 C）；演出關掉時是 0 */
+  get root(): number {
+    return this.rootSemi;
   }
 
   /** 整幅畫目前的熱度 0..1：畫面給的優先，否則引擎自己算的。不是有限數當 0 */
@@ -142,15 +168,17 @@ export class RitualEngine implements SoundEngine {
   /** 畫線中不出聲：放開、開始長了才算（喉音另外走 penMove） */
   onStrokePoint(_p: StrokePoint): void {}
 
-  /** 放開一筆。所有植物種類都算、都有聲部 */
-  onPlantStart(seed: number, _voice?: string, info?: PlantInfo): void {
+  /** 放開一筆。所有植物種類都算、都有聲部；換了一種植物是演出的重音 */
+  onPlantStart(seed: number, voice?: string, info?: PlantInfo): void {
     const now = this.deps.now();
+    this.drawnAt = now;
     this.heatState.add(now, HEAT_BUMP.plant);
     const aliveBefore = this.choir.aliveCount;
     if (info) {
       this.choir.add(info.id, seed, info.gesture, now);
       this.seeds.set(info.id, seed);
     }
+    if (voice !== undefined) this.machine.plant(voice);
     this.machine.stroke(aliveBefore);
   }
 
@@ -232,11 +260,16 @@ export class RitualEngine implements SoundEngine {
     this.pushVolume();
   }
 
-  /** 筆按著在動：speed 0..1（筆速 ÷ 最大筆速） */
+  /**
+   * 筆按著（04 每一格都叫，筆停著不動也叫，speed 0）：speed 0..1（筆速 ÷ 最大筆速）。
+   * 喉音開著才出聲；在畫的時間不管喉音開不開都記（演出的停手就收看它）
+   */
   penMove(speed: number): void {
+    const now = this.deps.now();
+    this.drawnAt = now;
     if (!this.params.extras.throat.enabled) return;
     this.deps.extras.throat(clamp01(speed));
-    this.penAt = this.deps.now();
+    this.penAt = now;
   }
 
   penUp(): void {
@@ -255,6 +288,7 @@ export class RitualEngine implements SoundEngine {
     this.deps.trees.setTone(p.trees.toneHz);
     this.machine.opts = { ...p.layers };
     this.machine.force(p.forceLayer);
+    this.machine.setShow(p.show.enabled, p.show.quick);
     this.machine.setPattern(p.pattern);
     if (!p.extras.throat.enabled) this.closeThroat();
   }
@@ -316,12 +350,12 @@ export class RitualEngine implements SoundEngine {
 
     // 低頻重擊：body、sub、harm 的開關只管音量，不影響呼叫
     const lenMul = PATTERNS[this.machine.pattern].lenMul * p.hitLength;
-    for (const h of this.barHits) if (h.step === sixteenth) hits.low(time, h.vel, lenMul);
-    if (backbeatAt(layer, sixteenth) && p.backbeat.enabled) hits.backbeat(time);
+    const semi = this.rootSemi;
+    for (const h of this.barHits) if (h.step === sixteenth) hits.low(time, h.vel, lenMul, semi);
+    if (this.barBackbeat && backbeatAt(layer, sixteenth) && p.backbeat.enabled) hits.backbeat(time);
 
-    // 已決定要換層的那一小節，最後一拍吸入（小節線切斷）
-    const pending = this.barState?.pending ?? null;
-    if (sixteenth === 12 && pending !== null && p.extras.inhale.enabled) {
+    // 已決定要換層的那一小節（演出另外加破的最後一小節），最後一拍吸入（小節線切斷）
+    if (sixteenth === 12 && this.barState?.inhale && p.extras.inhale.enabled) {
       extras.inhale(time, beatSec);
     }
 
@@ -338,31 +372,70 @@ export class RitualEngine implements SoundEngine {
       }
     }
 
-    // 樹聲不看層：樹活著就響。層 3 不打留白的折
-    if (p.trees.enabled) this.treeNotes(time, sixteenth, bar, heat, layer);
+    // 樹聲：演出裡跟著音樂停——無聲時不響、序時照留白預算最疏的走（§4.7）；
+    // 演出關掉或鎖層時照原本，不看層：樹活著就響。層 3 不打留白的折
+    const section = this.barState?.show?.section;
+    if (p.trees.enabled && section !== 'silent') {
+      this.treeNotes(time, sixteenth, bar, section === 'xu' ? 0 : heat, layer);
+    }
+  }
+
+  /** 停手超過 show.idleSec（演出關掉或鎖層時狀態機不看它） */
+  private idle(): boolean {
+    const sec = this.params.show.idleSec;
+    const limit = Number.isFinite(sec) && sec > 0 ? sec * 1000 : 0;
+    return this.deps.now() - this.drawnAt > limit;
   }
 
   private onBar(time: number, heat: number): void {
     const prev = this.machine.layer;
-    const r = this.machine.bar(heat);
+    const r = this.machine.bar(heat, this.idle());
     this.barState = r;
     const p = this.params;
     const { drone, extras, clock } = this.deps;
     const pattern = PATTERNS[r.pattern];
     if (r.patternChanged) clock.setBpm(pattern.bpm, time);
-    this.barHits = lowHits(pattern, r.phraseBar, r.layer);
+    const barSec = (60 / pattern.bpm) * 4;
+    const s = r.show;
+    // 演出：這一句的變體與 fill，破抽掉低頻；原本：基本的型
+    if (!s) this.barHits = lowHits(pattern, r.phraseBar, r.layer);
+    else this.barHits = s.drop ? [] : lowHits(pattern, r.phraseBar, r.layer, s.variant, s.fill);
+    this.barBackbeat = s ? s.backbeat : true;
 
+    const root = s ? s.root : 0;
+    if (root !== this.rootSemi) {
+      this.rootSemi = root;
+      drone.setRoot(root, time, barSec / 2);
+    }
+    const muffled = s?.drop ?? false;
+    if (muffled !== this.muffled) {
+      this.muffled = muffled;
+      drone.muffle(muffled, time);
+    }
     if (prev === 0 && r.layer >= 1) drone.setOn(true, time);
     else if (prev >= 1 && r.layer === 0) drone.setOn(false, time);
     if (r.layer >= 1 && p.drone.enabled) drone.bar(time);
 
-    if (r.changed && r.layer > prev && r.layer >= 2 && p.extras.gong.enabled) extras.gong(time);
+    // 往上換到層 2、層 3；演出另外在再起與換了一種植物時響
+    const up = r.changed && r.layer > prev && r.layer >= 2;
+    if ((up || s?.gong) && p.extras.gong.enabled) extras.gong(time);
 
     if (p.extras.breath.enabled) {
-      const barSec = (60 / pattern.bpm) * 4;
       if (r.layer >= 1) extras.breath(time, r.phraseBar % 2 === 0 ? 0 : 1, barSec);
       else if (prev >= 1) extras.breath(time, 'off', barSec);
     }
+    this.pushShow(s, time, barSec);
+  }
+
+  /** 演出的音量與明暗：乘上面板的起伏幅度；一小節滑過去（進出破瞬間切）。一樣的值不重送 */
+  private pushShow(s: ShowBar | null, at: number, barSec: number): void {
+    const d = clamp01(this.params.show.dynamics);
+    const gainDb = s && d > 0 ? s.gainDb * d : 0;
+    const bright = s && d > 0 ? s.bright + (1 - s.bright) * (1 - d) : 1;
+    const last = this.sentShow;
+    if (gainDb === last.gainDb && bright === last.bright) return;
+    this.sentShow = { gainDb, bright };
+    this.deps.output.setShow(gainDb, bright, at, s?.instant ? 0 : barSec);
   }
 
   private treeNotes(time: number, sixteenth: number, bar: number, heat: number, layer: Layer) {

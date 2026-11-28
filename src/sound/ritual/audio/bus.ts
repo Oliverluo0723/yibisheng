@@ -6,6 +6,8 @@ const LOWPASS_MIN = 1500;
 const LOWPASS_MAX = 6000;
 /** 實機 RMS −6.7 dBFS → 目標 −11…−12：補償從 10 降到 5.5 dB（試聽頁量的） */
 const MAKEUP_DB = 5.5;
+/** 演出的明暗最暗乘到這裡（總低通 × 明暗不會低於 LOWPASS_MIN × 這個） */
+const BRIGHT_MIN = 0.1;
 
 type Strip = {
   /** 乾聲 → input */
@@ -39,6 +41,11 @@ export class RitualBus {
     knee: 8,
   });
   private readonly makeup = new Tone.Gain(Tone.dbToGain(MAKEUP_DB));
+  /** 演出的音量（ritual-show 設計 §4.1）：補償之後、limiter 之前，跟面板的主音量與靜音分開 */
+  private readonly showGain = new Tone.Gain(1);
+  /** 面板的總低通（Hz）與演出的明暗：低通實際的頻率＝兩個相乘 */
+  private panelHz = 3500;
+  private bright = 1;
   private readonly limiter = new Tone.Limiter(-1);
   private readonly master = new Tone.Gain(0.8);
   // 很短、很少的房間感；低頻的聲部不送
@@ -53,6 +60,7 @@ export class RitualBus {
       this.sat,
       this.comp,
       this.makeup,
+      this.showGain,
       this.limiter,
       this.master,
       Tone.getDestination(),
@@ -89,10 +97,38 @@ export class RitualBus {
     s.wet?.gain.rampTo(g, 0.05);
   }
 
-  /** 總線低通（Hz），夾在 1500..6000 */
+  /**
+   * 面板的總線低通（Hz），夾在 1500..6000；實際的頻率還要乘演出的明暗。
+   * 值沒變就不動（applyParams 每次都會送，不要把已經排好的明暗滑動切掉）
+   */
   setLowpass(hz: number): void {
     const f = Number.isFinite(hz) ? hz : 3500;
-    this.lowpass.frequency.rampTo(Math.min(LOWPASS_MAX, Math.max(LOWPASS_MIN, f)), 0.05);
+    const panel = Math.min(LOWPASS_MAX, Math.max(LOWPASS_MIN, f));
+    if (panel === this.panelHz) return;
+    this.panelHz = panel;
+    this.lowpass.frequency.rampTo(panel * this.bright, 0.05);
+  }
+
+  /**
+   * 演出的音量（dB）與明暗（乘在面板的低通上）：從 at 起用 rampSec 滑過去，0＝在 at 瞬間切。
+   * 不動主音量（面板的音量、靜音）
+   */
+  setShow(gainDb: number, bright: number, at: number, rampSec: number): void {
+    const g = Tone.dbToGain(Number.isFinite(gainDb) ? Math.min(0, gainDb) : 0);
+    this.bright = Number.isFinite(bright) ? Math.min(1, Math.max(BRIGHT_MIN, bright)) : 1;
+    const hz = this.panelHz * this.bright;
+    const ramp = Number.isFinite(rampSec) && rampSec > 0 ? rampSec : 0;
+    const gain = this.showGain.gain;
+    const freq = this.lowpass.frequency;
+    gain.cancelAndHoldAtTime(at);
+    freq.cancelAndHoldAtTime(at);
+    if (ramp === 0) {
+      gain.setValueAtTime(g, at);
+      freq.setValueAtTime(hz, at);
+    } else {
+      gain.linearRampToValueAtTime(g, at + ramp);
+      freq.exponentialRampToValueAtTime(hz, at + ramp);
+    }
   }
 
   /** 主音量 0..1（limiter 之後，不改變壓縮的手感） */
@@ -115,6 +151,7 @@ export class RitualBus {
     this.sat.dispose();
     this.comp.dispose();
     this.makeup.dispose();
+    this.showGain.dispose();
     this.limiter.dispose();
     this.master.dispose();
   }

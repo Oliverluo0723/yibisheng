@@ -39,16 +39,23 @@ export const MIX_NAMES: readonly MixName[] = [
 
 /** 低頻重擊與反拍。at 都是 AudioContext 的秒（拍子回呼給的 time） */
 export interface HitVoice {
-  /** lenMul＝型的長度倍率 × 面板的重擊長度 */
-  low(at: number, vel: number, lenMul: number): void;
+  /**
+   * lenMul＝型的長度倍率 × 面板的重擊長度；semi＝根音（相對 D 的半音，演出用）：
+   * 身體與泛音跟著移，超低留在原位
+   */
+  low(at: number, vel: number, lenMul: number, semi: number): void;
   backbeat(at: number): void;
 }
 
 /** 低鳴 */
 export interface DroneVoice {
   setOn(on: boolean, at: number): void;
-  /** 每小節重彈弦樂 */
+  /** 每小節重彈弦樂（用現在的根音） */
   bar(at: number): void;
+  /** 根音換到 semi（相對 D 的半音）：鋸齒用 glideSec 滑過去、不重新起音；弦樂下一次重彈起用新的音 */
+  setRoot(semi: number, at: number, glideSec: number): void;
+  /** 破：悶掉（簧片感收掉、弦樂的低通往下）；false 回來 */
+  muffle(on: boolean, at: number): void;
 }
 
 /** 風底 */
@@ -103,8 +110,13 @@ export interface RitualOutput {
   start(): Promise<void>;
   /** 0..1 */
   setVolume(v: number): void;
-  /** 總線的低通 */
+  /** 總線的低通（面板） */
   setLowpass(hz: number): void;
+  /**
+   * 演出的音量與明暗：gainDb 是另外一級的增益（不動面板的音量與靜音），bright 乘在面板的低通上。
+   * 從 at 開始、用 rampSec 滑過去；rampSec 0＝在 at 瞬間切
+   */
+  setShow(gainDb: number, bright: number, at: number, rampSec: number): void;
   setLevel(name: MixName, v: number): void;
   dispose(): void;
 }

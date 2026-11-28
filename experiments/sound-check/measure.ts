@@ -19,12 +19,28 @@ export const TARGETS: { name: string; min: number; max: number }[] = [
   { name: '波峰因數（dB）', min: 9, max: 14 },
 ];
 
-export type JudgeRow = { name: string; value: number; min: number; max: number; pass: boolean };
+export type JudgeRow = {
+  name: string;
+  value: number;
+  min: number;
+  max: number;
+  pass: boolean;
+  /** 只記錄、不判（算通過） */
+  recordOnly?: boolean;
+};
 
-export function judge(m: Measure): JudgeRow[] {
+/** 頻段在前四列 */
+const BAND_ROWS = 4;
+
+/**
+ * 照 TARGETS 判定。bandsOnly＝只判四個頻段，RMS 與波峰因數只記錄
+ * （演出開著的那一種情況：音量本來就會起伏，ritual-show 設計 §5）
+ */
+export function judge(m: Measure, opts: { bandsOnly?: boolean } = {}): JudgeRow[] {
   const values = [...m.bands, m.rmsDb, m.crestDb];
   return TARGETS.map((t, i) => {
     const value = values[i] as number;
+    if (opts.bandsOnly && i >= BAND_ROWS) return { ...t, value, pass: true, recordOnly: true };
     return { ...t, value, pass: Number.isFinite(value) && value >= t.min && value <= t.max };
   });
 }

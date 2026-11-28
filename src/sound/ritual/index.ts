@@ -74,12 +74,14 @@ export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}):
     seed: opts.seed,
     now: opts.now ?? (() => performance.now()),
     hits: {
-      low: (at, vel, lenMul) => g?.hits.low(at, vel, lenMul),
+      low: (at, vel, lenMul, semi) => g?.hits.low(at, vel, lenMul, semi),
       backbeat: (at) => g?.hits.backbeat(at),
     },
     drone: {
       setOn: (on, at) => g?.drone.setOn(on, at),
       bar: (at) => g?.drone.bar(at),
+      setRoot: (semi, at, glideSec) => g?.drone.setRoot(semi, at, glideSec),
+      muffle: (on, at) => g?.drone.muffle(on, at),
     },
     bed: { start: () => g?.bed.start() },
     trees: {
@@ -121,6 +123,7 @@ export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}):
       },
       setVolume: (v) => g?.bus.setVolume(v),
       setLowpass: (hz) => g?.bus.setLowpass(hz),
+      setShow: (gainDb, bright, at, rampSec) => g?.bus.setShow(gainDb, bright, at, rampSec),
       setLevel: (name, v) => g?.bus.setLevel(name, v),
       // 引擎的 dispose 只取消自己的拍子回呼；Transport 在這裡停下並重設，下一個引擎從第 0 格開始
       dispose: () => {
