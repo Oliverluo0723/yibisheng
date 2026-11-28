@@ -61,8 +61,6 @@ const PHRASE_BARS = 4;
 /** 停手的收：每幾小節退一段（熱度的收是一個樂句 4 小節） */
 const IDLE_STEP_BARS = 2;
 const XU_BARS = 4;
-/** 抄近路時序最少幾小節 */
-const QUICK_XU_BARS = 2;
 const QI_PHRASES = 2;
 const TUI_PHRASES = 2;
 const TUI_BARS = TUI_PHRASES * PHRASE_BARS;
@@ -85,8 +83,9 @@ const showSeed = (seed: number, n: number) => (seed + Math.imul(n, 0x9e3779b9)) 
 
 export class Show {
   /**
-   * 抄近路（使用者聽過後：「有點難進入到高潮，高潮前畫面就滿了」）：熱度 ≥ l3 時，序 2 小節就直接進推、
-   * 起與推各一句就往上，最快第 6 小節進滿（原本第 20 小節）。熱度沒過 l3 照原本的路走。
+   * 抄近路（使用者聽過後：「有點難進入到高潮，高潮前畫面就滿了」）：熱度 ≥ l3 時，起與推各一句就往上，
+   * 最快第 12 小節進滿（原本第 20 小節）。熱度沒過 l3 照原本的路走。
+   * 第一版序 2 小節就跳推、第 6 小節進滿，使用者聽了「太快」，改回序走滿一句、不跳過起。
    */
   quick = false;
   private rng: () => number;
@@ -216,13 +215,6 @@ export class Show {
       return this.out({});
     }
     this.idleAt = null;
-    // 抄近路：序不用等滿一句，2 小節後熱度已經過 l3 就在這個小節線起新的一句、直接進推
-    if (this.quick && this.sec === 'xu' && h >= o.l3 && this.barNo + 1 >= QUICK_XU_BARS) {
-      this.phraseBar = 0;
-      const gong = this.startPhrase({ to: 'tui', retreat: false });
-      this.plan = null;
-      return this.out({ phraseStart: true, gong });
-    }
     if (this.sec === 'po') {
       this.barNo++;
       this.phraseBar = this.barNo;

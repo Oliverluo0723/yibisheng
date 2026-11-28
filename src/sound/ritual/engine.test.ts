@@ -1173,10 +1173,15 @@ test('停手就收：演出關掉或鎖層時不適用（停手很久照原本�
   expect(locked.e.layer).toBe(2);
 });
 
-test('抄近路預設開：熱度過 l3，第 6 個小節線就進滿（完整的路是第 20 個）', async () => {
-  const { sections } = await performed(8, (p) => {
+test('抄近路預設開：熱度過 l3，第 12 個小節線就進滿（完整的路是第 20 個）', async () => {
+  const { sections } = await performed(14, (p) => {
     p.show.quick = true;
   });
-  expect(sections.slice(0, 7)).toEqual(['xu', 'xu', 'tui', 'tui', 'tui', 'tui', 'man']);
+  expect(sections.slice(0, 13)).toEqual([
+    ...Array(4).fill('xu'),
+    ...Array(4).fill('qi'),
+    ...Array(4).fill('tui'),
+    'man',
+  ]);
   expect(freshRitualParams().show.quick).toBe(true);
 });

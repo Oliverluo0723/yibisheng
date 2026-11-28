@@ -554,18 +554,19 @@ const playQuick = (seed: number, n: number, heat: number) => {
   return shows(run(m, n, heat));
 };
 
-test('抄近路：熱度過 l3，序 2 小節就直接進推、推一句就進滿（第 6 小節）', () => {
+test('抄近路：熱度過 l3，序、起、推各一句就進滿（第 12 小節）', () => {
   for (const seed of [1, 2, 3, 7]) {
-    const bs = playQuick(seed, 8, 0.9);
-    expect(runsOf(bs).slice(0, 2)).toEqual([
-      ['xu', 2],
+    const bs = playQuick(seed, 14, 0.9);
+    expect(runsOf(bs).slice(0, 3)).toEqual([
+      ['xu', 4],
+      ['qi', 4],
       ['tui', 4],
     ]);
-    expect(bs[6]).toMatchObject({ section: 'man', layer: 3, phraseStart: true });
-    // 跳進推的那個小節線是樂句開頭，推比序密、根音往上
-    expect(bs[2]).toMatchObject({ section: 'tui', phraseStart: true, phraseBar: 0 });
-    expect(bs[2]?.variant).toBeGreaterThan(0);
-    expect(bs[2]?.root).toBeGreaterThan(0);
+    expect(bs[12]).toMatchObject({ section: 'man', layer: 3, phraseStart: true });
+    // 進推的那個小節線是樂句開頭，推比序密、根音往上
+    expect(bs[8]).toMatchObject({ section: 'tui', phraseStart: true, phraseBar: 0 });
+    expect(bs[8]?.variant).toBeGreaterThan(0);
+    expect(bs[8]?.root).toBeGreaterThan(0);
   }
 });
 
