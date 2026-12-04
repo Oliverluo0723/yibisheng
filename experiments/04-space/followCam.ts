@@ -147,3 +147,91 @@ export function focusAt(plan: FollowPlan, t: number, follow: number, smoothSec: 
   }
   return n === 0 ? null : { x: sum.x / n, y: sum.y / n, z: sum.z / n };
 }
+
+// ---------- 推近的程度、結尾時間、合成鏡頭 ----------
+
+export type Pose = { p: V3; target: V3 };
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+const smoothstep = (x: number) => x * x * (3 - 2 * x);
+
+/** 一段：放開後 holdSec 內又下筆的筆接在一起；start＝第一筆下筆、release＝最後放開 */
+type Session = { start: number; release: number };
+
+function sessionsOf(plan: FollowPlan, holdMs: number): Session[] {
+  const out: Session[] = [];
+  for (const s of plan.strokes) {
+    const last = out[out.length - 1];
+    if (last && s.down <= last.release + holdMs) last.release = Math.max(last.release, s.release);
+    else out.push({ start: s.down, release: s.release });
+  }
+  return out;
+}
+
+/** 推近的程度 0..1；enabled 為 false 時 0。每一段 rise × (1 − fall)，取所有段的最大 */
+export function weightAt(plan: FollowPlan, t: number, prm: FollowCamParams): number {
+  if (!prm.enabled) return 0;
+  const holdMs = Math.max(0, prm.holdSec * 1000);
+  const inMs = Math.max(1, prm.inSec * 1000);
+  const outMs = Math.max(1, prm.outSec * 1000);
+  let w = 0;
+  for (const s of sessionsOf(plan, holdMs)) {
+    if (t < s.start) break;
+    const rise = smoothstep(clamp01((t - s.start) / inMs));
+    const fall = smoothstep(clamp01((t - (s.release + holdMs)) / outMs));
+    w = Math.max(w, rise * (1 - fall));
+  }
+  return w;
+}
+
+/** 重播實際播到哪（ms）：max(durationMs, 最後一段的放開 + hold + out)；enabled 為 false 或沒有筆時 durationMs */
+export function playEnd(plan: FollowPlan, durationMs: number, prm: FollowCamParams): number {
+  if (!prm.enabled) return durationMs;
+  const holdMs = Math.max(0, prm.holdSec * 1000);
+  const last = sessionsOf(plan, holdMs).pop();
+  if (!last) return durationMs;
+  return Math.max(durationMs, last.release + holdMs + Math.max(1, prm.outSec * 1000));
+}
+
+/**
+ * 把記錄的鏡頭 base 往 focus 推：注視點 lerp(base.target, focus, w)，視角方向照 base，
+ * 距離 max(min(minDist, d0), d0 × (1 − push × w))（本來就比 minDist 近的不往外推）。
+ * base 的鏡頭就在注視點上（距離 0）時原樣回傳。
+ */
+export function followPose(
+  base: Pose,
+  focus: V3 | null,
+  w: number,
+  push: number,
+  minDist: number,
+): Pose {
+  const dx = base.p.x - base.target.x;
+  const dy = base.p.y - base.target.y;
+  const dz = base.p.z - base.target.z;
+  const d0 = Math.hypot(dx, dy, dz);
+  if (d0 === 0 || w <= 0) return base;
+  const target = focus ? lerp3(base.target, focus, w) : base.target;
+  const d = Math.max(Math.min(minDist, d0), d0 * (1 - push * w));
+  const k = d / d0;
+  return { p: { x: target.x + dx * k, y: target.y + dy * k, z: target.z + dz * k }, target };
+}
+
+/** main.ts 每格呼叫：這一格的鏡頭、推近的程度、焦點 */
+export function followCameraAt(
+  plan: FollowPlan,
+  base: Pose,
+  t: number,
+  prm: FollowCamParams,
+  minDist: number,
+): { pose: Pose; w: number; focus: V3 | null } {
+  const w = weightAt(plan, t, prm);
+  if (w <= 0) return { pose: base, w: 0, focus: null };
+  const focus = focusAt(plan, t, prm.follow, prm.smoothSec);
+  return { pose: followPose(base, focus, w, prm.push, minDist), w, focus };
+}
+
+/** 中途停下後的退回：w0 在 outSec 內用 smoothstep 降到 0 */
+export function settleWeight(w0: number, elapsedMs: number, outSec: number): number {
+  const k = clamp01(elapsedMs / Math.max(1, outSec * 1000));
+  return k >= 1 ? 0 : w0 * (1 - smoothstep(k));
+}

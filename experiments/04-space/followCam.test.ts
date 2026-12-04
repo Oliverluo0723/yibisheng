@@ -1,6 +1,17 @@
 import { expect, test } from 'vitest';
 import type { V3 } from '../../src/growth/branching3d';
-import { buildFollowPlan, focusAt, rawFocusAt } from './followCam';
+import {
+  buildFollowPlan,
+  type FollowCamParams,
+  focusAt,
+  followCameraAt,
+  followPose,
+  type Pose,
+  playEnd,
+  rawFocusAt,
+  settleWeight,
+  weightAt,
+} from './followCam';
 import type { PerfEvent, StrokeStart } from './performance';
 
 const p = (x: number, y = 0, z = 0): V3 => ({ x, y, z });
@@ -83,4 +94,102 @@ test('平滑取前後平均', () => {
   expect(x).toBeGreaterThan(0);
   expect(x).toBeLessThan(10);
   expect(focusAt(plan, 1000, 1, 1)).toEqual(focusAt(plan, 1000, 1, 1));
+});
+
+const prm: FollowCamParams = {
+  enabled: true,
+  push: 0.5,
+  inSec: 1,
+  outSec: 2,
+  holdSec: 1,
+  follow: 1,
+  smoothSec: 0,
+};
+const one = buildFollowPlan([down(0, 1), lift(5000, 1)], 9000);
+
+test('沒有筆時 w 是 0', () => {
+  const empty = buildFollowPlan([], 1000);
+  for (const t of [0, 500, 1000]) expect(weightAt(empty, t, prm)).toBe(0);
+});
+
+test('進、等、出的時間點', () => {
+  expect(weightAt(one, 0, prm)).toBe(0);
+  const rising = weightAt(one, 500, prm);
+  expect(rising).toBeGreaterThan(0);
+  expect(rising).toBeLessThan(1);
+  for (const t of [1000, 3000, 6000]) expect(weightAt(one, t, prm)).toBe(1);
+  const falling = weightAt(one, 7000, prm);
+  expect(falling).toBeGreaterThan(0);
+  expect(falling).toBeLessThan(1);
+  for (const t of [8000, 9000]) expect(weightAt(one, t, prm)).toBe(0);
+});
+
+test('holdSec 內接起來的兩筆 w 不退', () => {
+  const two = buildFollowPlan([down(0, 1), lift(5000, 1), down(5800, 2), lift(9000, 2)], 12000);
+  for (let t = 5000; t <= 9000; t += 50) expect(weightAt(two, t, prm)).toBe(1);
+});
+
+test('短筆 w 連續', () => {
+  // 不等（holdSec 0）：升到一半就開始退，w 到不了 1
+  const tapPrm = { ...prm, holdSec: 0 };
+  const tap = buildFollowPlan([down(0, 1), lift(50, 1)], 5000);
+  let prev = weightAt(tap, 0, tapPrm);
+  let max = prev;
+  for (let t = 1; t <= 4000; t++) {
+    const w = weightAt(tap, t, tapPrm);
+    expect(Math.abs(w - prev)).toBeLessThan(0.01);
+    prev = w;
+    max = Math.max(max, w);
+  }
+  expect(max).toBeGreaterThan(0);
+  expect(max).toBeLessThan(1);
+});
+
+const base: Pose = { p: p(0, 0, 4), target: O };
+
+test('enabled false 時 w 是 0，鏡頭等於記錄', () => {
+  const off = { ...prm, enabled: false };
+  expect(weightAt(one, 3000, off)).toBe(0);
+  expect(followCameraAt(one, base, 3000, off, 1).pose).toEqual(base);
+});
+
+test('followCameraAt 在一筆中間推近到焦點', () => {
+  const plan = buildFollowPlan([down(0, 1, p(1)), lift(5000, 1)], 9000);
+  const r = followCameraAt(plan, base, 3000, prm, 1);
+  expect(r.w).toBe(1);
+  expect(r.pose.target).toEqual(p(1));
+  expect(r.pose.p.z).toBeCloseTo(2);
+});
+
+test('playEnd 多播到鏡頭退完', () => {
+  const plan = buildFollowPlan([down(0, 1), lift(5000, 1)], 5500);
+  expect(playEnd(plan, 5500, prm)).toBe(8000);
+  expect(playEnd(plan, 10000, prm)).toBe(10000);
+  expect(playEnd(plan, 5500, { ...prm, enabled: false })).toBe(5500);
+  expect(playEnd(buildFollowPlan([], 5500), 5500, prm)).toBe(5500);
+});
+
+test('followPose 沿記錄的視角推近', () => {
+  const f = p(1);
+  const full = followPose(base, f, 1, 0.5, 1);
+  expect(full.target).toEqual(p(1));
+  expect(full.p.x).toBeCloseTo(1);
+  expect(full.p.z).toBeCloseTo(2);
+  expect(followPose(base, f, 0, 0.5, 1)).toEqual(base);
+  const noPush = followPose(base, f, 1, 0, 1);
+  expect(noPush.target).toEqual(p(1));
+  expect(noPush.p.z).toBeCloseTo(4);
+  expect(followPose(base, f, 1, 0.9, 1).p.z).toBeCloseTo(1);
+  expect(followPose(base, null, 1, 0.5, 1).target).toEqual(O);
+  const flat: Pose = { p: O, target: O };
+  const r = followPose(flat, f, 1, 0.5, 1);
+  expect(r).toEqual(flat);
+});
+
+test('settleWeight 在 outSec 內降到 0', () => {
+  expect(settleWeight(0.8, 0, 2)).toBeCloseTo(0.8);
+  const mid = settleWeight(0.8, 1000, 2);
+  expect(mid).toBeGreaterThan(0);
+  expect(mid).toBeLessThan(0.8);
+  expect(settleWeight(0.8, 2000, 2)).toBe(0);
 });
