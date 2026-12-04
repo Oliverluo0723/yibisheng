@@ -44,6 +44,15 @@ import { Atmosphere } from './atmosphere';
 import { applyPerformPreset, defaultPen, defaultState } from './defaults';
 import { updateDeform } from './deform';
 import { Effects, followGain } from './effects';
+import {
+  buildFollowPlan,
+  type FollowPlan,
+  followCameraAt,
+  followPose,
+  type Pose,
+  playEnd,
+  settleWeight,
+} from './followCam';
 import { BG_SOLID, createUI, SPECIES, type State } from './panel';
 import {
   type PerfData,
@@ -381,12 +390,26 @@ type Replay = {
   shape: unknown;
   /** 錄影是這次重播自己開的、還在錄：停止重播時只停這一個 */
   ownsRecording: boolean;
+  /** 跟筆鏡頭用：每一筆的下筆、放開、筆尖路徑（followCam.ts） */
+  follow: FollowPlan;
 };
 let replay: Replay | null = null;
+/**
+ * 重播中途停下時鏡頭還推近著：用 outSec 緩緩退回記錄的鏡頭，退完才交還 OrbitControls
+ * （不然注視點停在那一筆上，之後自轉、轉鏡頭、下筆的面都繞著它）。
+ * base＝停下那一刻記錄的鏡頭；focus、w0＝停下那一刻的焦點與推近程度；done＝退完時狀態列說的話。
+ */
+let settling: {
+  base: Pose;
+  focus: V3 | null;
+  w0: number;
+  startAt: number;
+  done: string;
+} | null = null;
 /** startReplay 正在等聲音、葉子、錄影起來（還沒開始播）：這段時間也不收畫、復原、清空 */
 let replayStarting = false;
 /** 重播中（或正要開始）：畫、轉鏡頭、復原、清空、全枯、換種類都不理 */
-const replayBusy = () => replay !== null || replayStarting;
+const replayBusy = () => replay !== null || replayStarting || settling !== null;
 /** 狀態列的提示要留著幾秒，重播的計時先不蓋掉它（performance.now） */
 let replayNoteUntil = 0;
 function replayNote(msg: string) {
@@ -396,7 +419,9 @@ function replayNote(msg: string) {
 /** 重播中擋下一個動作時呼叫：回 true＝擋下了（狀態列說明） */
 function blockedInReplay(): boolean {
   if (!replayBusy()) return false;
-  replayNote('重播中不能畫、復原、清空、全枯（先停止重播）');
+  replayNote(
+    settling ? '鏡頭退回中，等一下就能畫' : '重播中不能畫、復原、清空、全枯（先停止重播）',
+  );
   return true;
 }
 
@@ -1246,6 +1271,7 @@ function playEvent(r: Replay, e: PerfEvent): void {
  * 早退時記錄器和鏡頭都還是原本的樣子。
  */
 async function startReplay(mp4: boolean): Promise<void> {
+  if (settling) endSettle();
   if (recorder.strokeCount === 0) {
     status('這一場還沒有任何一筆');
     return;
@@ -1294,6 +1320,7 @@ async function startReplay(mp4: boolean): Promise<void> {
       mp4,
       shape: groupsOf(state, ui.palette).shape,
       ownsRecording: startedRecording,
+      follow: buildFollowPlan(data.events, data.durationMs),
     };
     replayShownSec = -1;
     controls.enabled = false;
@@ -1315,14 +1342,31 @@ async function startReplay(mp4: boolean): Promise<void> {
 /** 上次狀態列顯示的重播秒數（變了才更新） */
 let replayShownSec = -1;
 
-/** 重播的鏡頭照記錄走（不呼叫 controls.update：阻尼會把鏡頭拉走） */
-function replayCamera(r: Replay, t: number): void {
-  const c = cameraAt(r.data.camera, t);
-  if (!c) return;
-  camera.position.set(c.p.x, c.p.y, c.p.z);
-  controls.target.set(c.target.x, c.target.y, c.target.z);
+/** 把鏡頭擺到 pose（重播與退回時用；不呼叫 controls.update：阻尼會把鏡頭拉走） */
+function placeCamera(pose: Pose): void {
+  camera.position.set(pose.p.x, pose.p.y, pose.p.z);
+  controls.target.set(pose.target.x, pose.target.y, pose.target.z);
   camera.lookAt(controls.target);
 }
+
+/**
+ * 重播的鏡頭：照記錄走，跟筆開著時再疊上推近（followCam.ts）。
+ * 回傳記錄的鏡頭、這一格的推近程度與焦點（停下時要用）；沒有鏡頭記錄時 null。
+ */
+function replayCamera(r: Replay, t: number): { base: Pose; w: number; focus: V3 | null } | null {
+  const base = cameraAt(r.data.camera, t);
+  if (!base) return null;
+  if (!state.followCam.enabled) {
+    placeCamera(base);
+    return { base, w: 0, focus: null };
+  }
+  const f = followCameraAt(r.follow, base, t, state.followCam, controls.minDistance);
+  placeCamera(f.pose);
+  return { base, w: f.w, focus: f.focus };
+}
+
+/** 重播實際播到哪：跟筆開著時多播到鏡頭退完（收尾），每格算（重播中調滑桿也對） */
+const replayEnd = (r: Replay) => playEnd(r.follow, r.data.durationMs, state.followCam);
 
 /** 主迴圈每格（stepDrawing 之前）：到時間的事件交給場景、鏡頭照記錄、狀態列計時、播完就停 */
 function stepReplay(now: number): void {
@@ -1344,9 +1388,13 @@ function stepReplay(now: number): void {
   const sec = Math.floor(t / 1000);
   if (sec !== replayShownSec && now >= replayNoteUntil) {
     replayShownSec = sec;
-    status(`重播中 ${formatElapsed(t)} / ${formatElapsed(r.data.durationMs)}`);
+    status(
+      t > r.data.durationMs
+        ? '重播收尾中（鏡頭退回）'
+        : `重播中 ${formatElapsed(t)} / ${formatElapsed(r.data.durationMs)}`,
+    );
   }
-  if (t >= r.data.durationMs) stopReplay(true);
+  if (t >= replayEnd(r)) stopReplay(true);
 }
 
 /**
@@ -1356,12 +1404,13 @@ function stepReplay(now: number): void {
 function stopReplay(finished: boolean): void {
   const r = replay;
   if (!r) return;
-  const T = finished
-    ? r.data.durationMs
-    : Math.min(r.data.durationMs, performance.now() - r.startAt);
+  // 鏡頭的時間可能超過記錄的長度（收尾）；記錄只到 durationMs
+  const end = replayEnd(r);
+  const tCam = finished ? end : Math.min(end, performance.now() - r.startAt);
+  const T = Math.min(r.data.durationMs, tCam);
   // 上一格到現在之間到時間的事件也做掉：畫面和截到 T 的記錄才對得上
   for (const e of r.timeline.due(T)) playEvent(r, e);
-  replayCamera(r, T);
+  const cam = replayCamera(r, tCam);
   const keep: number[] = [];
   for (const it of items.filter((x) => x.open)) {
     for (const e of r.timeline.takeStroke(it.no)) playEvent(r, e);
@@ -1370,17 +1419,50 @@ function stopReplay(finished: boolean): void {
   // 停下後面板停在記錄裡的形狀類（看的人最後 250 ms 內改的也套回去）
   holdShape(r);
   recorder.holdAt(T, keep, groupsOf(state, ui.palette));
-  controls.enabled = true;
   replay = null;
   replayNoteUntil = 0;
   panel.setReplaying(false);
-  status(
-    finished
-      ? '重播完了，接著畫就從這裡接下去'
-      : `重播停在 ${formatElapsed(T)}，接著畫就從這裡接下去`,
-  );
+  const done = finished
+    ? '重播完了，接著畫就從這裡接下去'
+    : `重播停在 ${formatElapsed(T)}，接著畫就從這裡接下去`;
+  if (cam && cam.w > 0) {
+    // 還推近著：先緩緩退回記錄的鏡頭，退完才交還（endSettle）
+    settling = {
+      base: cam.base,
+      focus: cam.focus,
+      w0: cam.w,
+      startAt: performance.now(),
+      done,
+    };
+    status('鏡頭退回中…');
+  } else {
+    controls.enabled = true;
+    status(done);
+  }
   // 重播並錄成 mp4：一起停錄、存檔（只停這次重播自己開、還在錄的那一個）
   if (r.ownsRecording && (capture.recording || recordRatio !== null)) void stopRecord();
+}
+
+/** 主迴圈每格：中途停下後的退回；退完就交還 */
+function stepSettle(now: number): void {
+  const st = settling;
+  if (!st) return;
+  const w = settleWeight(st.w0, now - st.startAt, state.followCam.outSec);
+  if (w <= 0) {
+    endSettle();
+    return;
+  }
+  placeCamera(followPose(st.base, st.focus, w, state.followCam.push, controls.minDistance));
+}
+
+/** 退回馬上結束：鏡頭擺到記錄的位置、交還 OrbitControls */
+function endSettle(): void {
+  const st = settling;
+  if (!st) return;
+  settling = null;
+  placeCamera(st.base);
+  controls.enabled = true;
+  status(st.done);
 }
 
 /**
@@ -1388,6 +1470,7 @@ function stopReplay(finished: boolean): void {
  * 載入（recorder.load）之前把會早退的都先做完，載入之後馬上同步進 startReplay，不會停在「載入了卻沒播」。
  */
 async function openPerformance(file: File): Promise<void> {
+  if (settling) endSettle();
   // 從點選、拖放這一下開始起聲音（之後的 await 會讓瀏覽器不認這是使用者的動作）
   void startAudio();
   let parsed: PerformanceFile;
@@ -1441,6 +1524,7 @@ function stepRecord() {
 }
 
 function resetView() {
+  if (settling) endSettle();
   camera.position.copy(HOME);
   controls.target.set(0, 0, 0);
   controls.update();
@@ -1650,6 +1734,7 @@ renderer.setAnimationLoop((now: number) => {
   stepHand(now, dt);
   stepOrbit(dt, now);
   stepReplay(now);
+  stepSettle(now);
   stepDrawing();
   // 舊的聲音引擎吃 0..1 的畫面座標；用 x、y 大略換算
   const screen01 = (at: V3) => ({
@@ -1736,8 +1821,8 @@ renderer.setAnimationLoop((now: number) => {
     if (it.wasAlive && !alive && state.sound.enabled) engine().onPlantDone?.();
     it.wasAlive = alive;
   }
-  // 重播中鏡頭照記錄走（stepReplay）：不自轉、不 update（阻尼會把鏡頭拉走），也不記；設定的比對交給接管
-  if (!replay) {
+  // 重播中鏡頭照記錄走（stepReplay），退回中照 stepSettle：不自轉、不 update（阻尼會把鏡頭拉走），也不記；設定的比對交給接管
+  if (!replay && !settling) {
     // 畫畫時、剛轉過鏡頭的 3 秒內不自轉
     controls.autoRotate = state.view.autoRotate && !drawing && now - lastInteract > 3000;
     controls.update();
