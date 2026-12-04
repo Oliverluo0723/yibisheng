@@ -26,3 +26,15 @@ test('表演模式：殘影預設打開，退出時還原', () => {
   undo();
   expect(s.fx.trail.enabled).toBe(before);
 });
+
+test('跟筆鏡頭的預設', () => {
+  expect(defaultState().followCam).toEqual({
+    enabled: true,
+    push: 0.45,
+    inSec: 0.8,
+    outSec: 1.5,
+    holdSec: 1.2,
+    follow: 0.6,
+    smoothSec: 0.6,
+  });
+});

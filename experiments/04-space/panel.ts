@@ -35,6 +35,7 @@ import {
 } from '../../src/ui/panels';
 import type { AtmosphereParams } from './atmosphere';
 import type { Follow, FxParams } from './effects';
+import type { FollowCamParams } from './followCam';
 import type { FallStyle, LeafStyle, StemStyle } from './plantView';
 import { RECORD_TITLE } from './recordUi';
 import type { SoundLevels, SoundSource } from './soundProbe';
@@ -79,6 +80,8 @@ export type State = {
   };
   /** 錄影：畫布長邊上限（0 = 原樣）、影像位元率 Mbps */
   record: { maxLong: number; mbps: number };
+  /** 重播時鏡頭跟筆尖：怎麼重播的設定，不存進演出檔（跟 record 一樣不在 groupsOf） */
+  followCam: FollowCamParams;
   sound: {
     enabled: boolean;
     volume: number;
@@ -199,6 +202,25 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
         slider(panel, '影子', s.view, 'shadow', 0, 0.6, 0.01, changed, parent);
         toggle(panel, '畫的時候顯示網格與座標（X）', s.view, 'grid', changed, parent);
         button(panel, '鏡頭回正', () => actions.resetView(), parent);
+        section(panel, '重播時鏡頭跟筆尖（重播中調，下一格就變）', parent);
+        const fc = s.followCam;
+        toggle(panel, '重播時鏡頭跟筆尖', fc, 'enabled', changed, parent);
+        slider(panel, '推近多少', fc, 'push', 0, 0.8, 0.01, changed, parent);
+        slider(panel, '推近要多久（秒）', fc, 'inSec', 0.1, 3, 0.05, changed, parent);
+        slider(panel, '退回要多久（秒）', fc, 'outSec', 0.1, 4, 0.05, changed, parent);
+        slider(panel, '放開後等多久（秒）', fc, 'holdSec', 0, 5, 0.1, changed, parent);
+        slider(
+          panel,
+          '跟多少（0 停在下筆點、1 跟著筆尖）',
+          fc,
+          'follow',
+          0,
+          1,
+          0.01,
+          changed,
+          parent,
+        );
+        slider(panel, '筆尖平滑（秒）', fc, 'smoothSec', 0, 2, 0.05, changed, parent);
         if (actions.record) {
           section(panel, '錄影（V）：錄的途中改，下一次錄才生效', parent);
           section(panel, '長邊上限', parent);

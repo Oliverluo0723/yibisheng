@@ -247,3 +247,13 @@ test('檔案裡沒有的鍵留著現在的值', () => {
   expect(s.sound.ritual.extras).toBe(extras);
   expect(s.sound.volume).toBe(0.321);
 });
+
+test('跟筆鏡頭的設定不在演出檔的任何一類', () => {
+  const s = defaultState();
+  expect(JSON.stringify(groupsOf(s, 0))).not.toContain('followCam');
+  const before = structuredClone(s.followCam);
+  const other = defaultState();
+  other.view.fog = 0.3;
+  applyGroups(s, { scene: groupsOf(other, 0).scene });
+  expect(s.followCam).toEqual(before);
+});
