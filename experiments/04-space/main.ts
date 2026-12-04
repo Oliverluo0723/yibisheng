@@ -1811,12 +1811,12 @@ renderer.setAnimationLoop((now: number) => {
     x: Math.min(1, Math.max(0, (at.x + 1.5) / 3)),
     y: Math.min(1, Math.max(0, 0.5 - at.y / 3)),
   });
-  // life = 這株的生命（ms），有的話給聲音「長到幾成」
+  // progress = 這株長到幾成（0..1），有的話給聲音
   const sound = (
     events: Growth3DEvent[],
     voice: string | undefined,
     id: number | undefined,
-    life?: number,
+    progress?: number,
   ) => {
     for (const e of events)
       heat.add(now, e.kind === 'leaf' ? ARC_HEAT_BUMP.leaf : ARC_HEAT_BUMP.branch);
@@ -1830,7 +1830,7 @@ renderer.setAnimationLoop((now: number) => {
           ...screen01(e.at),
           depth: e.depth,
           age: e.age,
-          ...(life ? { progress: Math.min(1, e.age / life) } : {}),
+          ...(progress === undefined ? {} : { progress }),
         },
         voice,
         id,
@@ -1851,7 +1851,7 @@ renderer.setAnimationLoop((now: number) => {
   for (const it of items) {
     const p = it.view.plant;
     // 一拍枯園掃到的株停止生長
-    if (p?.alive && !it.sweep) sound(p.step(dt), it.voice, it.id, p.params.life);
+    if (p?.alive && !it.sweep) sound(p.step(dt), it.voice, it.id, p.progress);
     // 一拍枯園：從觸發時的枯度走到 1（還沒掃到是 0）
     const swept = it.sweep?.value(now) ?? 0;
     // 枯：跟著乾燥時鐘（只增不減）；「枯跟熱度」關掉時只看手動滑桿（除錯，可來回拉）；一拍枯園取大

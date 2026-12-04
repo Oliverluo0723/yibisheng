@@ -293,3 +293,38 @@ test('檔案裡一筆的值都對時原樣保留', () => {
   expect(sanitizeStart(good, { leaf: d.leaf, stem: d.stem }, 5)).toEqual(good);
   expect(sanitizeStart({ ...good, kind: 1.5 }, { leaf: d.leaf, stem: d.stem }, 5).kind).toBe(0);
 });
+
+test('舊的演出檔沒有層次的設定：套用時補成改版前的長法，植物才會跟錄的時候一樣', () => {
+  const s = defaultState();
+  expect(s.growth.reach).toBeGreaterThan(0);
+  const old = groupsOf(s, 0);
+  const growth = (old.shape as { growth: Record<string, unknown> }).growth;
+  growth.speed = 0.12;
+  for (const k of ['reach', 'reachDecay', 'stagger', 'leafTaper']) delete growth[k];
+  applyGroups(s, { shape: old.shape });
+  expect(s.growth).toMatchObject({
+    speed: 0.12,
+    reach: 0,
+    reachDecay: 1,
+    stagger: 0,
+    leafTaper: 0,
+  });
+  // 給的那份不被改到
+  expect('reach' in growth).toBe(false);
+});
+
+test('新的演出檔有層次的設定：照檔案的', () => {
+  const s = defaultState();
+  const g = groupsOf(s, 0);
+  (g.shape as { growth: { reach: number } }).growth.reach = 0.77;
+  s.growth.reach = 0.1;
+  applyGroups(s, { shape: g.shape });
+  expect(s.growth.reach).toBe(0.77);
+});
+
+test('只套別類的設定時，層次的設定不動', () => {
+  const s = defaultState();
+  const before = s.growth.reach;
+  applyGroups(s, { sound: groupsOf(s, 0).sound });
+  expect(s.growth.reach).toBe(before);
+});

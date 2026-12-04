@@ -2,7 +2,7 @@
  * 重播的純邏輯：事件時間軸、鏡頭內插、設定五類的取出與寫回、
  * 以及「照原本，碰了就換你」的接管判斷（spec §4.4）。不碰 three.js、不碰 DOM。
  */
-import type { V3 } from '../../src/growth/branching3d';
+import { LEGACY_GROWTH, type V3 } from '../../src/growth/branching3d';
 import type { State } from './panel';
 import type {
   CameraSample,
@@ -156,6 +156,16 @@ function writeInto(host: Record<string, unknown>, key: string, value: unknown): 
 }
 
 /**
+ * 層次（reach 等四個設定）出現之前存的演出檔：growth 裡沒有這幾個鍵。照「沒有的鍵留著現在的值」
+ * 會套上現在面板的層次，植物就跟錄的時候不一樣；所以缺的補成改版前的長法。
+ */
+function fillLegacyGrowth(shape: Record<string, unknown>): void {
+  const growth = shape.growth;
+  if (!isPlain(growth)) return;
+  for (const [k, v] of Object.entries(LEGACY_GROWTH)) if (!Object.hasOwn(growth, k)) growth[k] = v;
+}
+
+/**
  * 把給的那幾類寫回 state（深拷貝，原地寫入、不換掉現有的物件）；回傳寫進去的紙色（background 有給、
  * 而且 palette 是整數時），否則回 null。不是純物件的類、不認得的鍵、種類不合的值都不寫（壞檔、別人的檔）。
  */
@@ -166,6 +176,7 @@ export function applyGroups(s: State, groups: Partial<SettingsSnapshot>): number
     const value = groups[g];
     if (!isPlain(value)) continue;
     const copy = structuredClone(value);
+    if (g === 'shape') fillLegacyGrowth(copy);
     if (g === 'background' && Number.isInteger(copy.palette)) palette = copy.palette as number;
     for (const k of GROUP_KEYS[g]) if (Object.hasOwn(copy, k)) writeInto(target, k, copy[k]);
   }
