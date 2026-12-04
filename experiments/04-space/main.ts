@@ -1310,12 +1310,17 @@ async function startReplay(mp4: boolean): Promise<void> {
     status('這一場還沒有任何一筆');
     return;
   }
-  if (replayBusy()) return;
+  if (replayBusy()) {
+    if (replayStarting) status('重播準備中，等它開始');
+    return;
+  }
   if (mp4 && (capture.recording || recordRatio !== null || recBusy)) {
     status('正在錄 mp4：先按 V 停掉，再重播並錄成 mp4');
     return;
   }
   replayStarting = true;
+  // 開始前要等聲音、葉子（最多幾秒）：先讓人知道按到了
+  status('重播準備中…');
   /** 這次呼叫自己開了錄影（出錯時要收掉的只有這一個） */
   let startedRecording = false;
   try {
@@ -1503,7 +1508,7 @@ function endSettle(): void {
 }
 
 /**
- * 打開演出檔：讀檔、驗證；正在重播就先停；這一場有筆又還沒存就先問；然後載入、直接開始重播。
+ * 打開演出檔：讀檔、驗證；這一場有筆又還沒存就先問（取消的話正在播的重播照常）；正在重播就停；然後載入、直接開始重播。
  * 載入（recorder.load）之前把會早退的都先做完，載入之後馬上同步進 startReplay，不會停在「載入了卻沒播」。
  */
 async function openPerformance(file: File): Promise<void> {
@@ -1528,18 +1533,16 @@ async function openPerformance(file: File): Promise<void> {
     status('這個檔裡沒有任何一筆');
     return;
   }
-  if (replay) stopReplay(false);
+  // 先問再停：按了取消，正在播的重播照常播下去
   if (recorder.dirty && recorder.strokeCount > 0) {
     const answer = await panel.askUnsaved();
     if (answer === 'cancel') {
-      // 上面停下重播時鏡頭可能還在退：退完時也說「沒有打開」，不要說重播停在哪
-      if (settling) settling.done = '沒有打開';
       status('沒有打開');
       return;
     }
     if (answer === 'save') savePerformance();
   }
-  // 問的時候又按了重播
+  // 正在重播（或問的時候按了重播）：停掉再打開
   if (replay) stopReplay(false);
   if (replayStarting) {
     status('重播正在準備，等它開始後再打開');
