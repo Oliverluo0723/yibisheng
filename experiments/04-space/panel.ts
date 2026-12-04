@@ -980,11 +980,38 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   render();
   renderBar();
 
+  // 正在拖滑桿的時候不整個重畫（重播中記錄的設定一變就會 refresh，重畫會把拖到一半的滑桿換掉）：
+  // 只更新各控制項的值，放開後再重畫
+  let dragging = false;
+  let pendingRender = false;
+  document.addEventListener(
+    'pointerdown',
+    (ev) => {
+      if (ev.target instanceof HTMLInputElement && ev.target.type === 'range') dragging = true;
+    },
+    true,
+  );
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    if (pendingRender) {
+      pendingRender = false;
+      render();
+    }
+  };
+  window.addEventListener('pointerup', endDrag, true);
+  window.addEventListener('pointercancel', endDrag, true);
+
   return {
-    /** 種、色、紙、景變了：重畫前台，「此種」分頁也跟著換 */
+    /** 種、色、紙、景變了：重畫前台，「此種」分頁也跟著換（正在拖滑桿時先只更新值，放開再重畫） */
     refresh() {
       handBtn.classList.toggle('on', actions.hand());
       renderBar();
+      if (dragging) {
+        panel.refresh();
+        pendingRender = true;
+        return;
+      }
       render();
     },
     updateBackground() {
