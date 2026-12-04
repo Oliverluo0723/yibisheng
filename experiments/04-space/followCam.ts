@@ -1,0 +1,149 @@
+/**
+ * 重播時鏡頭跟著筆尖（spec：docs/superpowers/specs/2026-12-05-exp04-replay-follow-design.md）。
+ * 重播開始時把演出檔整理成每一筆的下筆、放開、筆尖路徑；之後任何時間 t 都由 t 和面板參數算出鏡頭，
+ * 疊在記錄的鏡頭上。同樣輸入一定同樣結果（掉格、重播幾次都一樣）。純邏輯：不碰 three.js、不碰 DOM。
+ */
+import type { V3 } from '../../src/growth/branching3d';
+import type { PerfEvent } from './performance';
+
+/** 面板「鏡」分頁的「重播時鏡頭跟筆尖」：時間是秒 */
+export type FollowCamParams = {
+  enabled: boolean;
+  /** 推近多少：距離縮到原本的 1 − push（0–0.8） */
+  push: number;
+  inSec: number;
+  outSec: number;
+  holdSec: number;
+  /** 跟多少：0 = 停在下筆點，1 = 跟著筆尖 */
+  follow: number;
+  smoothSec: number;
+};
+
+export type FollowStroke = {
+  no: number;
+  /** ms */
+  down: number;
+  /** ms：lift／finish／remove 最早的；都沒有用檔案結尾 */
+  release: number;
+  start: V3;
+  /** 放開以前（t <= release）的 seg：時間與 b，照時間排好 */
+  tips: { t: number; b: V3 }[];
+};
+
+/** strokes 照 down 排好 */
+export type FollowPlan = { strokes: FollowStroke[] };
+
+const lerp3 = (a: V3, b: V3, k: number): V3 => ({
+  x: a.x + (b.x - a.x) * k,
+  y: a.y + (b.y - a.y) * k,
+  z: a.z + (b.z - a.z) * k,
+});
+
+/**
+ * 整理演出檔。從沒有 finish 就被 remove 的筆（拍手時被當成「捏」的手畫筆）不跟，不放進來。
+ */
+export function buildFollowPlan(events: readonly PerfEvent[], durationMs: number): FollowPlan {
+  // 穩定排序：同時間保持原順序（同 Timeline）
+  const sorted = events
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => a.e.t - b.e.t || a.i - b.i)
+    .map((x) => x.e);
+  type Acc = FollowStroke & {
+    finished: boolean;
+    removedEarly: boolean;
+    segs: FollowStroke['tips'];
+  };
+  const byNo = new Map<number, Acc>();
+  const order: Acc[] = [];
+  for (const e of sorted) {
+    if (e.type === 'down') {
+      const s: Acc = {
+        no: e.s.no,
+        down: e.t,
+        release: Number.POSITIVE_INFINITY,
+        start: e.s.start,
+        tips: [],
+        segs: [],
+        finished: false,
+        removedEarly: false,
+      };
+      byNo.set(s.no, s);
+      order.push(s);
+      continue;
+    }
+    if (!('no' in e)) continue;
+    const s = byNo.get(e.no);
+    if (!s) continue;
+    if (e.type === 'seg') s.segs.push({ t: e.t, b: e.b });
+    else if (e.type === 'lift' || e.type === 'finish' || e.type === 'remove') {
+      if (e.type === 'finish') s.finished = true;
+      if (e.type === 'remove' && !s.finished) s.removedEarly = true;
+      s.release = Math.min(s.release, e.t);
+    }
+  }
+  const strokes: FollowStroke[] = [];
+  for (const s of order) {
+    if (s.removedEarly) continue;
+    const release = Number.isFinite(s.release) ? s.release : durationMs;
+    strokes.push({
+      no: s.no,
+      down: s.down,
+      release,
+      start: s.start,
+      tips: s.segs.filter((x) => x.t <= release),
+    });
+  }
+  return { strokes };
+}
+
+/** 最後一個 down <= t 的筆的索引；沒有回 -1 */
+function lastDownAt(strokes: readonly FollowStroke[], t: number): number {
+  let lo = 0;
+  let hi = strokes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (strokes[mid].down <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+/** t 時（含）最後一個筆尖；還沒有 seg 時是下筆點 */
+function tipAt(s: FollowStroke, t: number): V3 {
+  let lo = 0;
+  let hi = s.tips.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (s.tips[mid].t <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo === 0 ? s.start : s.tips[lo - 1].b;
+}
+
+/** 原始焦點：在畫的那一筆 lerp(start, 筆尖, follow)；沒在畫時停在上一筆放開那一刻；第一筆以前 null */
+export function rawFocusAt(plan: FollowPlan, t: number, follow: number): V3 | null {
+  const i = lastDownAt(plan.strokes, t);
+  if (i < 0) return null;
+  const s = plan.strokes[i];
+  return lerp3(s.start, tipAt(s, Math.min(t, s.release)), follow);
+}
+
+/** 平滑時取幾個點 */
+const SMOOTH_SAMPLES = 9;
+
+/** [t − W/2, t + W/2] 取 9 個等距點的 rawFocusAt 平均（略過 null；全是 null 回 null）；W = 0 時等於 rawFocusAt */
+export function focusAt(plan: FollowPlan, t: number, follow: number, smoothSec: number): V3 | null {
+  const w = smoothSec * 1000;
+  if (w <= 0) return rawFocusAt(plan, t, follow);
+  let n = 0;
+  const sum = { x: 0, y: 0, z: 0 };
+  for (let i = 0; i < SMOOTH_SAMPLES; i++) {
+    const f = rawFocusAt(plan, t - w / 2 + (w * i) / (SMOOTH_SAMPLES - 1), follow);
+    if (!f) continue;
+    sum.x += f.x;
+    sum.y += f.y;
+    sum.z += f.z;
+    n++;
+  }
+  return n === 0 ? null : { x: sum.x / n, y: sum.y / n, z: sum.z / n };
+}
