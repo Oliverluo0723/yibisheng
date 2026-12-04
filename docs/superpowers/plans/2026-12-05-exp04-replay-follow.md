@@ -301,10 +301,9 @@
 
   照 `exp04-ab` 那一行的格式：日期、設計與計畫的路徑、做了什麼、測試數、實機結果、沒驗的。
 
-- [ ] **Step 3: Commit 並打 tag**
+- [ ] **Step 3: Commit**（不打 tag：本機沒有 `exp04-aa`、`exp04-ab` 的 tag，要不要補由使用者決定）
 
   ```bash
   git add docs/todo.md docs/process-log.md
   git commit -m "docs: 第 ③ 步（重播時鏡頭跟筆尖）的過程紀錄與待辦"
-  git tag exp04-ac
   ```
