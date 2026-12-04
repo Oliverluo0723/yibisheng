@@ -408,3 +408,17 @@ test('存檔時還在畫的那一筆：檔案結尾補上放開與長出來，�
   const again = h.rec.toFile({ w: 1, h: 1 }, 0);
   expect(again.events.some((e) => e.type === 'finish')).toBe(false);
 });
+
+test('打開的檔重播時帶著錄的時候的畫面高度；這一場自己的沒有', () => {
+  const h = make();
+  h.rec.reset(snap('a'));
+  h.at(100);
+  h.rec.push(down(1));
+  h.at(200);
+  const f = h.rec.toFile({ w: 800, h: 600 }, 0);
+  expect(h.rec.beginReplay().viewH).toBeNull();
+  h.rec.load(f);
+  expect(h.rec.beginReplay().viewH).toBe(600);
+  h.rec.reset(snap('b'));
+  expect(h.rec.beginReplay().viewH).toBeNull();
+});

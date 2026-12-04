@@ -470,13 +470,13 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 });
 
 /** 現在正對鏡頭、穿過注視點的那個面，和那個面上一個螢幕像素有多長 */
-function facingPlane() {
+/** viewH：換算像素用的畫面高度（重播時用錄的時候的高度，格子大小才一樣） */
+function facingPlane(viewH = window.innerHeight) {
   const normal = new THREE.Vector3();
   camera.getWorldDirection(normal).negate();
   const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, controls.target);
   const dist = camera.position.distanceTo(controls.target);
-  const worldPerPx =
-    (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / window.innerHeight;
+  const worldPerPx = (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / viewH;
   return { normal, plane, worldPerPx };
 }
 
@@ -502,7 +502,8 @@ function startAudio(): Promise<void> {
 const gridNote = (st: StrokeScene) => `${SPECIES[st.kind]?.name ?? ''} · ${st.points.length} 點`;
 
 /** 下筆：開一株 PlantView、放進 items 與 strokes、網格從這裡開始 */
-function sceneBegin(s: StrokeStart): void {
+/** viewH：格子大小照哪個畫面高度算（重播時傳錄的時候的高度；換了視窗大小格子也一樣） */
+function sceneBegin(s: StrokeStart, viewH = window.innerHeight): void {
   const color = new THREE.Color(s.color);
   const view = new PlantView(color, leafTex, s.leaf, s.stem);
   view.groundY = GROUND_Y;
@@ -510,7 +511,7 @@ function sceneBegin(s: StrokeStart): void {
   items.push({ no: s.no, open: true, view, byHand: s.byHand, downAt: performance.now() });
   strokes.set(s.no, { no: s.no, view, kind: s.kind, color, points: [s.start], samples: [] });
   // 格子大小照下筆這一刻的遠近（重播時鏡頭這一刻也在同一個位置）
-  grid.begin(camera, controls.target, niceStep(GRID_CELL_PX * facingPlane().worldPerPx));
+  grid.begin(camera, controls.target, niceStep(GRID_CELL_PX * facingPlane(viewH).worldPerPx));
 }
 
 /** 一段莖 a → b（半徑 r）；main＝放開前畫的，算進主幹的點（收筆漸細那段不算） */
@@ -1270,7 +1271,10 @@ function playEvent(r: Replay, e: PerfEvent): void {
   switch (e.type) {
     case 'down':
       // 檔案是別人給的：種類、顏色、葉、莖換成安全的值再種
-      sceneBegin(sanitizeStart(e.s, STROKE_FALLBACK, SPECIES.length));
+      sceneBegin(
+        sanitizeStart(e.s, STROKE_FALLBACK, SPECIES.length),
+        r.data.viewH ?? window.innerHeight,
+      );
       break;
     case 'seg':
       sceneSegment(e.no, e.a, e.b, e.r, e.main);

@@ -65,6 +65,8 @@ export type PerfData = {
   events: readonly PerfEvent[];
   camera: readonly CameraSample[];
   durationMs: number;
+  /** 打開的檔：錄的時候的畫面高度（重播時格子大小照它算）；這一場自己的 null（照現在的視窗） */
+  viewH: number | null;
 };
 
 /** 這些事件屬於某一筆；停下時被立刻做完的筆，它們在 T 之後的事件要移到 T */
@@ -109,6 +111,8 @@ export class PerformanceRecorder {
   private last = emptySnapshot();
   private fixedDuration = 0;
   private _dirty = false;
+  /** 打開的檔的畫面高度；reset 時清掉 */
+  private viewH: number | null = null;
   // held
   private heldT = 0;
   private heldNow = 0;
@@ -133,6 +137,7 @@ export class PerformanceRecorder {
     this.cameraSamples = [];
     this.heldCamera = [];
     this._dirty = false;
+    this.viewH = null;
   }
 
   get durationMs(): number {
@@ -198,6 +203,7 @@ export class PerformanceRecorder {
       events: this.events,
       camera: this.cameraSamples,
       durationMs: this.fixedDuration,
+      viewH: this.viewH,
     };
   }
 
@@ -219,6 +225,7 @@ export class PerformanceRecorder {
     this.heldCamera = [];
     this.fixedDuration = file.durationMs;
     this._dirty = false;
+    this.viewH = file.view.h > 0 ? file.view.h : null;
   }
 
   /**
