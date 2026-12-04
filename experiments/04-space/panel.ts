@@ -672,8 +672,14 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       slider(panel, '起步錯開（秒）', s.wither, 'clapStaggerSec', 0, 4, 0.1, changed, parent);
       slider(panel, '一株枯完（秒）', s.wither, 'clapSec', 1, 12, 0.5, changed, parent);
       button(panel, '現在全枯（K）', () => actions.witherAll(), parent);
+      section(panel, '大小與快慢：下一筆才生效', parent);
+      slider(panel, '枝長（0＝舊的長法）', s.growth, 'reach', 0, 1.2, 0.01, changed, parent);
+      slider(panel, '每深一層短多少', s.growth, 'reachDecay', 0.3, 1, 0.01, changed, parent);
+      slider(panel, '速度', s.growth, 'speed', 0.02, 0.5, 0.005, changed, parent);
+      slider(panel, '出發錯開 ms', s.growth, 'stagger', 0, 5000, 100, changed, parent);
       section(panel, '葉與枝', parent);
       slider(panel, '葉大小', s.leaf, 'size', 0.03, 0.4, 0.005, changed, parent);
+      slider(panel, '葉往枝梢變小', s.growth, 'leafTaper', 0, 1, 0.01, changed, parent);
       slider(panel, '每幾段一葉', s.growth, 'leafEvery', 1, 8, 1, changed, parent);
       slider(panel, '往裡外長', s.growth, 'outOfPlane', 0, 1, 0.01, changed, parent);
       slider(panel, '分岔機率', s.growth, 'branchChance', 0, 1, 0.01, changed, parent);
@@ -683,7 +689,6 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       slider(panel, '捲曲', s.leaf, 'curl', 0, 1, 0.01, changed, adv);
       slider(panel, '染色', s.leaf, 'tint', 0, 1, 0.01, changed, adv);
       slider(panel, '葉種 0=全', s.leaf, 'sets', 0, 4, 1, changed, adv);
-      slider(panel, '速度', s.growth, 'speed', 0.02, 0.5, 0.005, changed, adv);
       slider(panel, '分岔夾角', s.growth, 'spread', 0.1, 2, 0.01, changed, adv);
       slider(panel, '彎曲', s.growth, 'noise', 0, 2, 0.01, changed, adv);
       slider(panel, '向上', s.growth, 'tropism', 0, 1.5, 0.01, changed, adv);

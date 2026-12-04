@@ -264,7 +264,8 @@ export class PlantView {
 
   private radiusFor(depth: number): number {
     const p = this.plant;
-    const age = p ? Math.min(1, p.age / Math.max(1, p.params.life)) : 0;
+    // 長到幾成：層次開著時生命只是保險的上限，不能再拿年齡除以生命
+    const age = p ? p.progress : 0;
     return Math.max(
       0.0015,
       this.stemStyle.radius * 0.72 ** (depth + 1) * (1 - this.stemStyle.ageThin * age),
