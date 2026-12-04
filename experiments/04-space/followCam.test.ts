@@ -193,3 +193,20 @@ test('settleWeight 在 outSec 內降到 0', () => {
   expect(mid).toBeLessThan(0.8);
   expect(settleWeight(0.8, 2000, 2)).toBe(0);
 });
+
+test('換筆時焦點平順移過去，不一格一格跳', () => {
+  // 前一筆停在 x = −0.5，0.3 秒後下一筆從 x = 1 開始；平滑 0.6 秒
+  const plan = buildFollowPlan(
+    [down(0, 1, p(-0.5)), lift(1000, 1), down(1300, 2, p(1)), lift(3000, 2)],
+    5000,
+  );
+  const frame = 1000 / 60;
+  const limit = (1.5 * frame) / 600 + 1e-9; // 距離 × 一格 ÷ 平滑長度
+  let prev = focusAt(plan, 900, 1, 0.6)?.x ?? Number.NaN;
+  for (let t = 900 + frame; t <= 2000; t += frame) {
+    const x = focusAt(plan, t, 1, 0.6)?.x ?? Number.NaN;
+    expect(Math.abs(x - prev)).toBeLessThanOrEqual(limit);
+    prev = x;
+  }
+  expect(prev).toBeCloseTo(1);
+});

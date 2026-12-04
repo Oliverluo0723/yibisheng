@@ -30,8 +30,8 @@ export type FollowStroke = {
   tips: { t: number; b: V3 }[];
 };
 
-/** strokes 照 down 排好 */
-export type FollowPlan = { strokes: FollowStroke[] };
+/** strokes 照 down 排好；changes＝原始焦點會變的時間點（每一筆的下筆、放開以前的每個 seg），排好、不重複 */
+export type FollowPlan = { strokes: FollowStroke[]; changes: number[] };
 
 const lerp3 = (a: V3, b: V3, k: number): V3 => ({
   x: a.x + (b.x - a.x) * k,
@@ -93,7 +93,12 @@ export function buildFollowPlan(events: readonly PerfEvent[], durationMs: number
       tips: s.segs.filter((x) => x.t <= release),
     });
   }
-  return { strokes };
+  const times = new Set<number>();
+  for (const s of strokes) {
+    times.add(s.down);
+    for (const tip of s.tips) times.add(tip.t);
+  }
+  return { strokes, changes: [...times].sort((a, b) => a - b) };
 }
 
 /** 最後一個 down <= t 的筆的索引；沒有回 -1 */
@@ -128,24 +133,45 @@ export function rawFocusAt(plan: FollowPlan, t: number, follow: number): V3 | nu
   return lerp3(s.start, tipAt(s, Math.min(t, s.release)), follow);
 }
 
-/** 平滑時取幾個點 */
-const SMOOTH_SAMPLES = 9;
+/** 第一個 > t 的索引 */
+function firstAfter(xs: readonly number[], t: number): number {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 
-/** [t − W/2, t + W/2] 取 9 個等距點的 rawFocusAt 平均（略過 null；全是 null 回 null）；W = 0 時等於 rawFocusAt */
+/**
+ * [t − W/2, t + W/2] 裡 rawFocusAt 的平均（照時間長短加權、略過 null 的部分；全是 null 回 null）；
+ * W = 0 時等於 rawFocusAt。原始焦點只在 changes 的時間點變，所以一段一段算，是精確的平均：
+ * 換筆時焦點隨 t 連續移過去，不會像取幾個點那樣一格一格跳。
+ */
 export function focusAt(plan: FollowPlan, t: number, follow: number, smoothSec: number): V3 | null {
   const w = smoothSec * 1000;
   if (w <= 0) return rawFocusAt(plan, t, follow);
-  let n = 0;
+  const end = t + w / 2;
+  let cur = t - w / 2;
+  let i = firstAfter(plan.changes, cur);
+  let dur = 0;
   const sum = { x: 0, y: 0, z: 0 };
-  for (let i = 0; i < SMOOTH_SAMPLES; i++) {
-    const f = rawFocusAt(plan, t - w / 2 + (w * i) / (SMOOTH_SAMPLES - 1), follow);
-    if (!f) continue;
-    sum.x += f.x;
-    sum.y += f.y;
-    sum.z += f.z;
-    n++;
+  while (cur < end) {
+    const next = i < plan.changes.length ? Math.min(plan.changes[i], end) : end;
+    const f = rawFocusAt(plan, cur, follow);
+    if (f) {
+      const d = next - cur;
+      sum.x += f.x * d;
+      sum.y += f.y * d;
+      sum.z += f.z * d;
+      dur += d;
+    }
+    cur = next;
+    i++;
   }
-  return n === 0 ? null : { x: sum.x / n, y: sum.y / n, z: sum.z / n };
+  return dur === 0 ? null : { x: sum.x / dur, y: sum.y / dur, z: sum.z / dur };
 }
 
 // ---------- 推近的程度、結尾時間、合成鏡頭 ----------
