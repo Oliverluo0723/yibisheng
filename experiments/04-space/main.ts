@@ -67,7 +67,7 @@ import {
 import { type LeafTex, makeLeafTextures, PlantView } from './plantView';
 import { RecordComposite } from './recordComposite';
 import { recordStatus, recordToggle, sameView, takesRecordKey, type ViewSize } from './recordUi';
-import { applyGroups, cameraAt, groupsOf, Takeover, Timeline } from './replay';
+import { applyGroups, cameraAt, groupsOf, sanitizeStart, Takeover, Timeline } from './replay';
 import { heatLabel, soundKind, witherLeadMs } from './soundMode';
 import { SoundProbe } from './soundProbe';
 import { GrassView, type Grower, LILY_RED, LilacView, LilyView, StockView } from './species';
@@ -75,6 +75,8 @@ import { niceStep, StrokeGrid } from './strokeGrid';
 
 /** 面板上所有能調的東西的預設值：見 defaults.ts */
 const state: State = defaultState();
+/** 重播時檔案裡一筆的葉、莖不對就用這組（預設值） */
+const STROKE_FALLBACK = { leaf: defaultState().leaf, stem: defaultState().stem };
 const ui = { palette: 0, color: 0, auto: false, autoNext: 0, hand: false };
 const penParams = defaultPen();
 const pen = new SpringPen(penParams);
@@ -1267,7 +1269,8 @@ function holdShape(r: Replay): boolean {
 function playEvent(r: Replay, e: PerfEvent): void {
   switch (e.type) {
     case 'down':
-      sceneBegin(e.s);
+      // 檔案是別人給的：種類、顏色、葉、莖換成安全的值再種
+      sceneBegin(sanitizeStart(e.s, STROKE_FALLBACK, SPECIES.length));
       break;
     case 'seg':
       sceneSegment(e.no, e.a, e.b, e.r, e.main);
