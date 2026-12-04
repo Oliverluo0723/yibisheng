@@ -1278,7 +1278,7 @@ async function startReplay(mp4: boolean): Promise<void> {
   }
   if (replayBusy()) return;
   if (mp4 && (capture.recording || recordRatio !== null || recBusy)) {
-    status('正在錄影：先停掉錄影（V）再重播並錄成 mp4');
+    status('正在錄 mp4：先按 V 停掉，再重播並錄成 mp4');
     return;
   }
   replayStarting = true;
@@ -1295,7 +1295,7 @@ async function startReplay(mp4: boolean): Promise<void> {
     if (mp4) {
       // 上面等的時候可能按了 V：已經在錄就不再開一個（再開會蓋掉現在的錄影）
       if (capture.recording || recordRatio !== null || recBusy) {
-        status('正在錄影：先停掉錄影（V）再重播並錄成 mp4');
+        status('正在錄 mp4：先按 V 停掉，再重播並錄成 mp4');
         return;
       }
       await startRecord();
@@ -1708,6 +1708,8 @@ window.addEventListener('keydown', (ev) => {
   } else if (k === 'c') clear();
   else if (k === 'k') witherAll();
   else if (k === 'h') document.body.classList.toggle('hide-hud');
+  else if (k === 't' && !ev.repeat)
+    void toggleHand(); // 手（te）：開關手勢，表演模式裡也能用
   else if (k === '`') panel.toggleSettings();
   else return;
   panel.refresh();

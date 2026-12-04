@@ -222,7 +222,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
         );
         slider(panel, '筆尖平滑（秒）', fc, 'smoothSec', 0, 2, 0.05, changed, parent);
         if (actions.record) {
-          section(panel, '錄影（V）：錄的途中改，下一次錄才生效', parent);
+          section(panel, '錄 mp4（V）：錄的途中改，下一次錄才生效', parent);
           section(panel, '長邊上限', parent);
           segmented(
             panel,
@@ -698,12 +698,14 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   gear.onclick = () => toggleSettings();
   top.append(gear);
   const handBtn = el('button', 'ui-dock-btn', '手');
+  handBtn.classList.add('perform-keep');
   handBtn.title =
-    '用手畫：捏起拇指和食指＝下筆；張開手掌左右上下揮＝轉向；比 1–4 換植物、比六＝丁香（要開攝影機）';
+    'T　用手畫（要開攝影機）：左手捏住拇指和食指＝下筆、鬆開＝收筆；右手捏住拖＝轉畫面；' +
+    '右手比 1–4 半秒＝換植物、比六（拇指小指）＝丁香；兩手拍一下＝整園枯（不能復原）';
   handBtn.onclick = () => actions.toggleHand();
   top.append(handBtn);
   const record = actions.record;
-  const recordBtn = record ? el('button', 'ui-dock-btn ui-action', '錄影') : null;
+  const recordBtn = record ? el('button', 'ui-dock-btn ui-action', '錄 mp4') : null;
   if (recordBtn && record) {
     recordBtn.classList.add('perform-keep');
     recordBtn.title = RECORD_TITLE;
@@ -716,6 +718,9 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   const replayPop = el('div', 'ui-pop');
   replayPop.hidden = true;
   replayPop.style.width = 'auto';
+  // 表演模式（介面收起來）也按得到「重播」：.ui-pop 藏介面時會透明，這個要看得到、按得到
+  replayPop.style.opacity = '1';
+  replayPop.style.pointerEvents = 'auto';
   // 直排的版面放在裡面那一層：.ui-pop 本身不能有 inline 的 display，不然蓋過 [hidden]、關不掉
   const replayList = el('div');
   replayList.style.display = 'flex';
@@ -759,6 +764,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       };
       replayList.append(b);
     }
+    replayBtn.classList.add('perform-keep');
     replayBtn.title = '重播這一場、存成檔案、打開別場的檔案';
     replayBtn.onclick = () => {
       if (replaying) {
@@ -788,7 +794,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     const b = el('button', 'ui-dock-btn ui-action', label);
     b.title = key;
     b.onclick = () => fn();
-    // 表演模式（介面全收）裡留下存圖和錄影兩顆（樣式在 index.html）
+    // 表演模式（介面全收）裡留下存圖、錄 mp4、手、重播（樣式在 index.html）
     if (label === '存圖') b.classList.add('perform-keep');
     top.append(b);
     if (label === '存圖') {
@@ -997,7 +1003,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     /** 錄影按鈕：null＝沒在錄；否則顯示「停止」加經過時間 */
     setRecording(elapsedMs: number | null) {
       if (!recordBtn) return;
-      recordBtn.textContent = elapsedMs === null ? '錄影' : `停止 ${formatElapsed(elapsedMs)}`;
+      recordBtn.textContent = elapsedMs === null ? '錄 mp4' : `停止 ${formatElapsed(elapsedMs)}`;
       recordBtn.classList.toggle('on', elapsedMs !== null);
     },
     /** 重播中：按鈕變「停止重播」，點它就停；否則是「重播」，點開選單 */
