@@ -64,6 +64,7 @@ import {
   type SettingsSnapshot,
   type StrokeStart,
 } from './performance';
+import { onEnterPerform } from './performMode';
 import { type LeafTex, makeLeafTextures, PlantView } from './plantView';
 import { RecordComposite } from './recordComposite';
 import { recordStatus, recordToggle, sameView, takesRecordKey, type ViewSize } from './recordUi';
@@ -416,6 +417,10 @@ let settling: {
 let replayStarting = false;
 /** 重播中（或正要開始）：畫、轉鏡頭、復原、清空、全枯、換種類都不理 */
 const replayBusy = () => replay !== null || replayStarting || settling !== null;
+/** 表演模式（全螢幕）：重播、存檔、打開演出檔只在這裡 */
+const inPerform = () => Boolean(document.fullscreenElement);
+/** 現在這一場是不是在表演模式裡開始的（進表演模式、在表演模式裡清空或打開檔案）；開頁面時不是 */
+let recordedInPerform = false;
 /** 狀態列的提示要留著幾秒，重播的計時先不蓋掉它（performance.now） */
 let replayNoteUntil = 0;
 function replayNote(msg: string) {
@@ -859,8 +864,10 @@ window.addEventListener('drop', (ev) => {
   ev.preventDefault();
   const file = ev.dataTransfer?.files[0];
   if (!file) return;
-  if (isPerformanceFile(file)) void openPerformance(file);
-  else void useFile(file);
+  if (isPerformanceFile(file)) {
+    if (inPerform()) void openPerformance(file);
+    else status('演出檔要在表演模式裡打開：先按 F');
+  } else void useFile(file);
 });
 
 // ---------- 動作 ----------
@@ -901,6 +908,7 @@ function clear() {
   strokes.clear();
   // 清空＝新的一場（reset 之前不記任何東西）
   recorder.reset(groupsOf(state, ui.palette));
+  recordedInPerform = inPerform();
 }
 /** 這株現在枯到幾成（四種花草看自己的 wilt，押花樹和沒長東西的線看 view） */
 function witherOf(it: Item): number {
@@ -1311,6 +1319,10 @@ function playEvent(r: Replay, e: PerfEvent): void {
  * 早退時記錄器和鏡頭都還是原本的樣子。
  */
 async function startReplay(mp4: boolean): Promise<void> {
+  if (!inPerform()) {
+    status('重播只在表演模式：先按 F');
+    return;
+  }
   if (settling) endSettle();
   if (recorder.strokeCount === 0) {
     status('這一場還沒有任何一筆');
@@ -1417,6 +1429,11 @@ const replayEnd = (r: Replay) => playEnd(r.follow, r.data.durationMs, state.foll
 function stepReplay(now: number): void {
   const r = replay;
   if (!r) return;
+  // 重播只在表演模式：退出表演模式（Esc）就停
+  if (!inPerform()) {
+    stopReplay(false);
+    return;
+  }
   const t = now - r.startAt;
   if (now - lastSettingsCheck >= 250) {
     lastSettingsCheck = now;
@@ -1555,6 +1572,7 @@ async function openPerformance(file: File): Promise<void> {
     return;
   }
   recorder.load(parsed);
+  recordedInPerform = true;
   await startReplay(false);
 }
 
@@ -1677,7 +1695,39 @@ document.addEventListener('fullscreenchange', () => {
   }
   void selectBackground(state.bg.choice);
   panel.refresh();
+  if (on) void enterPerform();
 });
+
+/**
+ * 進表演模式＝清空、開始新的一場（使用者：重播只能在表演模式、進去時清空）：之前試畫、放著不動的
+ * 時間都不算進重播。上一次表演還沒存就先問；按「不清空，接著演」照舊記下去。
+ * 退出表演模式時正在重播就停（stepReplay）；記錄留著，再進來時才決定。
+ */
+async function enterPerform(): Promise<void> {
+  if (settling) endSettle();
+  const how = onEnterPerform({
+    fromPerform: recordedInPerform,
+    dirty: recorder.dirty,
+    strokes: recorder.strokeCount,
+  });
+  if (how === 'ask') {
+    const answer = await panel.askUnsaved({ discard: '不存，清空重來', cancel: '不清空，接著演' });
+    if (answer === 'cancel') {
+      status('接著演：這一場照舊記下去');
+      return;
+    }
+    if (answer === 'save') savePerformance();
+    // 問的時候又退出了：清空等下一次進來再說
+    if (!inPerform()) return;
+  }
+  // 重播一定在表演模式裡，剛進來不會有；保險
+  if (replay) stopReplay(false);
+  if (replayBusy()) return;
+  wipeScene();
+  recorder.reset(groupsOf(state, ui.palette));
+  recordedInPerform = true;
+  status('表演開始：畫面清空，從現在開始記錄');
+}
 
 // ---------- E / Q 旋轉 ----------
 /** 按住的旋轉鍵：+1 = E（順時針）、-1 = Q（逆時針） */

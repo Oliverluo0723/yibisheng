@@ -768,8 +768,10 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       };
       replayList.append(b);
     }
-    replayBtn.classList.add('perform-keep');
-    replayBtn.title = '重播這一場、存成檔案、打開別場的檔案';
+    // 重播只在表演模式：平常模式看不到（index.html 的 .ui-replay-btn）
+    replayBtn.classList.add('perform-keep', 'ui-replay-btn');
+    replayBtn.title =
+      '重播這一場、存成檔案、打開別場的檔案（只在表演模式：進表演模式＝清空、從那一刻開始記錄）';
     replayBtn.onclick = () => {
       if (replaying) {
         menu.stop();
@@ -946,7 +948,10 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   // ---------- 打開檔案前問一聲：這一場還沒存 ----------
   /** 現在開著的那一個問句：再問一次時，舊的當「取消」收掉 */
   let asking: ((v: 'save' | 'discard' | 'cancel') => void) | null = null;
-  function askUnsaved(): Promise<'save' | 'discard' | 'cancel'> {
+  /** labels：「不存」「取消」兩顆的字（預設是打開檔案那一次的說法） */
+  function askUnsaved(
+    labels: { discard: string; cancel: string } = { discard: '不存，直接打開', cancel: '取消' },
+  ): Promise<'save' | 'discard' | 'cancel'> {
     asking?.('cancel');
     return new Promise((resolve) => {
       // 樣式在 index.html（.ui-ask）：畫面正中，藏介面（H、表演模式）時也看得到、按得到
@@ -972,8 +977,8 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       };
       for (const [label, v] of [
         ['先存檔', 'save'],
-        ['不存，直接打開', 'discard'],
-        ['取消', 'cancel'],
+        [labels.discard, 'discard'],
+        [labels.cancel, 'cancel'],
       ] as const) {
         const b = el('button', 'ui-dock-btn ui-action', label);
         b.onclick = () => done(v);

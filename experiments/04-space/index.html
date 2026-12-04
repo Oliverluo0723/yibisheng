@@ -176,6 +176,9 @@
       }
       /* 重播選單（樣式跟 ui-pop 同一種）：表演模式（介面收起來）也看得到、按得到 */
       .ui-pop.ui-replay-pop { width: auto; }
+      /* 重播只在表演模式：平常模式藏起「重播」與它的選單 */
+      body:not(.fullscreen) .ui-top > .ui-replay-btn,
+      body:not(.fullscreen) .ui-replay-pop { display: none; }
       body.hide-hud .ui-pop.ui-replay-pop { opacity: 1; pointer-events: auto; }
       .ui-replay-list { display: flex; flex-direction: column; gap: 6px; }
       .ui-replay-list > button { width: 100%; }
