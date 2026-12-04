@@ -184,13 +184,19 @@ const smoothstep = (x: number) => x * x * (3 - 2 * x);
 /** 一段：放開後 holdSec 內又下筆的筆接在一起；start＝第一筆下筆、release＝最後放開 */
 type Session = { start: number; release: number };
 
-function sessionsOf(plan: FollowPlan, holdMs: number): Session[] {
+/** 每份 plan 記住最近一次 holdMs 算出來的段（每格都要用；holdMs 變了才重算）。呼叫的人不能改它 */
+const sessionCache = new WeakMap<FollowPlan, { holdMs: number; sessions: readonly Session[] }>();
+
+function sessionsOf(plan: FollowPlan, holdMs: number): readonly Session[] {
+  const hit = sessionCache.get(plan);
+  if (hit && hit.holdMs === holdMs) return hit.sessions;
   const out: Session[] = [];
   for (const s of plan.strokes) {
     const last = out[out.length - 1];
     if (last && s.down <= last.release + holdMs) last.release = Math.max(last.release, s.release);
     else out.push({ start: s.down, release: s.release });
   }
+  sessionCache.set(plan, { holdMs, sessions: out });
   return out;
 }
 
@@ -214,7 +220,7 @@ export function weightAt(plan: FollowPlan, t: number, prm: FollowCamParams): num
 export function playEnd(plan: FollowPlan, durationMs: number, prm: FollowCamParams): number {
   if (!prm.enabled) return durationMs;
   const holdMs = Math.max(0, prm.holdSec * 1000);
-  const last = sessionsOf(plan, holdMs).pop();
+  const last = sessionsOf(plan, holdMs).at(-1);
   if (!last) return durationMs;
   return Math.max(durationMs, last.release + holdMs + Math.max(1, prm.outSec * 1000));
 }

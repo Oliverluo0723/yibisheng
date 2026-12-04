@@ -398,11 +398,14 @@ let replay: Replay | null = null;
  * 重播中途停下時鏡頭還推近著：用 outSec 緩緩退回記錄的鏡頭，退完才交還 OrbitControls
  * （不然注視點停在那一筆上，之後自轉、轉鏡頭、下筆的面都繞著它）。
  * base＝停下那一刻記錄的鏡頭；focus、w0＝停下那一刻的焦點與推近程度；done＝退完時狀態列說的話。
+ * outSec、push 也在停下那一刻定住：退的途中拉滑桿不會讓鏡頭跳。
  */
 let settling: {
   base: Pose;
   focus: V3 | null;
   w0: number;
+  outSec: number;
+  push: number;
   startAt: number;
   done: string;
 } | null = null;
@@ -420,7 +423,7 @@ function replayNote(msg: string) {
 function blockedInReplay(): boolean {
   if (!replayBusy()) return false;
   replayNote(
-    settling ? '鏡頭退回中，等一下就能畫' : '重播中不能畫、復原、清空、全枯（先停止重播）',
+    settling ? '鏡頭退回中，等它退完再操作' : '重播中不能畫、復原、清空、全枯（先停止重播）',
   );
   return true;
 }
@@ -1385,7 +1388,8 @@ function stepReplay(now: number): void {
   // 鏡頭先到位：這一格下筆的網格大小照這一刻的遠近
   replayCamera(r, t);
   for (const e of r.timeline.due(t)) playEvent(r, e);
-  const sec = Math.floor(t / 1000);
+  // 收尾（超過記錄的長度）一開始就換字，不等下一個整秒
+  const sec = t > r.data.durationMs ? -2 : Math.floor(t / 1000);
   if (sec !== replayShownSec && now >= replayNoteUntil) {
     replayShownSec = sec;
     status(
@@ -1431,6 +1435,8 @@ function stopReplay(finished: boolean): void {
       base: cam.base,
       focus: cam.focus,
       w0: cam.w,
+      outSec: state.followCam.outSec,
+      push: state.followCam.push,
       startAt: performance.now(),
       done,
     };
@@ -1447,12 +1453,12 @@ function stopReplay(finished: boolean): void {
 function stepSettle(now: number): void {
   const st = settling;
   if (!st) return;
-  const w = settleWeight(st.w0, now - st.startAt, state.followCam.outSec);
+  const w = settleWeight(st.w0, now - st.startAt, st.outSec);
   if (w <= 0) {
     endSettle();
     return;
   }
-  placeCamera(followPose(st.base, st.focus, w, state.followCam.push, controls.minDistance));
+  placeCamera(followPose(st.base, st.focus, w, st.push, controls.minDistance));
 }
 
 /** 退回馬上結束：鏡頭擺到記錄的位置、交還 OrbitControls */
@@ -1495,6 +1501,8 @@ async function openPerformance(file: File): Promise<void> {
   if (recorder.dirty && recorder.strokeCount > 0) {
     const answer = await panel.askUnsaved();
     if (answer === 'cancel') {
+      // 上面停下重播時鏡頭可能還在退：退完時也說「沒有打開」，不要說重播停在哪
+      if (settling) settling.done = '沒有打開';
       status('沒有打開');
       return;
     }

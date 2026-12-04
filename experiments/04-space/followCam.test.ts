@@ -210,3 +210,16 @@ test('換筆時焦點平順移過去，不一格一格跳', () => {
   }
   expect(prev).toBeCloseTo(1);
 });
+
+test('同一份 plan 反覆算、換了 holdSec，結果都跟第一次一樣', () => {
+  const plan = buildFollowPlan([down(0, 1), lift(5000, 1), down(7000, 2), lift(8000, 2)], 9000);
+  const end = playEnd(plan, 9000, prm);
+  expect(playEnd(plan, 9000, prm)).toBe(end);
+  expect(weightAt(plan, 3000, prm)).toBe(1);
+  expect(weightAt(plan, 7500, prm)).toBeGreaterThan(0);
+  // holdSec 3：兩筆接成一段，6000 時還推近著
+  const long = { ...prm, holdSec: 3 };
+  expect(weightAt(plan, 6500, long)).toBe(1);
+  expect(weightAt(plan, 6500, prm)).toBeLessThan(1);
+  expect(playEnd(plan, 9000, long)).toBe(8000 + 3000 + 2000);
+});
