@@ -221,15 +221,25 @@ export class PerformanceRecorder {
     this._dirty = false;
   }
 
-  toFile(view: { w: number; h: number }, savedAt: number): PerformanceFile {
+  /**
+   * 存成檔。pending＝存的那一刻還沒做完的事（還在畫的那一筆的放開、長出來）：只放進檔案的結尾，
+   * 記錄本身不動（之後真的放開時照常記），重播到結尾那一筆才會長出來、不會停在半截。
+   */
+  toFile(
+    view: { w: number; h: number },
+    savedAt: number,
+    pending: readonly PerfInput[] = [],
+  ): PerformanceFile {
+    const durationMs = Math.round(this.durationMs);
+    const tail = pending.map((e) => ({ ...e, t: durationMs }) as PerfEvent);
     return {
       format: PERF_FORMAT,
       version: 1,
       savedAt,
-      durationMs: Math.round(this.durationMs),
+      durationMs,
       view: { w: view.w, h: view.h },
       initial: this.initial,
-      events: this.events.map(rounded),
+      events: [...this.events, ...tail].map(rounded),
       camera: downsample(this.cameraSamples),
     };
   }

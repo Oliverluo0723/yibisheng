@@ -57,6 +57,7 @@ import { BG_SOLID, createUI, SPECIES, type State } from './panel';
 import {
   type PerfData,
   type PerfEvent,
+  type PerfInput,
   type PerformanceFile,
   PerformanceRecorder,
   parsePerformance,
@@ -606,6 +607,8 @@ function beginDraw(x: number, y: number, byHand = false): boolean {
     stem: { ...state.stem },
     byHand,
   };
+  // 形狀類剛改、250 ms 的比對還沒記到：先記，重播時這一筆才會用到一樣的值
+  recorder.settings(groupsOf(state, ui.palette));
   sceneBegin(s);
   recorder.push({ type: 'down', s });
   const first = pen.reset(x, y);
@@ -722,18 +725,25 @@ function stepHand(now: number, dtMs: number) {
 }
 
 /** 現場的長出來：種子、熱度在這一刻量，交給 sceneFinish */
-function finishDrawing() {
-  const d = drawing;
-  if (!d) return;
-  drawing = null;
+/** 收完一筆時長出來要的值（存檔時還在畫的那一筆也用這個，補在檔案結尾） */
+function finishFields(d: Drawing) {
   const n = strokes.get(d.no)?.points.length ?? 0;
-  const f = {
+  return {
     seed: hashString(`${performance.now()}-${n}`),
     // 放開那一刻的熱度決定它長多少（押花樹）
     heat: heat.value(performance.now()),
     grow: state.grow.enabled,
     normal: d.normal,
   };
+}
+
+function finishDrawing() {
+  const d = drawing;
+  if (!d) return;
+  drawing = null;
+  // 形狀類剛改、250 ms 的比對還沒記到：先記，重播時這一筆才會用到一樣的值
+  recorder.settings(groupsOf(state, ui.palette));
+  const f = finishFields(d);
   sceneFinish(d.no, f);
   recorder.push({ type: 'finish', no: d.no, ...f });
 }
@@ -1120,15 +1130,29 @@ function savePerformance(): void {
     return;
   }
   const savedAt = Date.now();
-  const file = recorder.toFile({ w: window.innerWidth, h: window.innerHeight }, savedAt);
-  const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+  // 還在畫的那一筆：檔案結尾補上放開、長出來（記錄本身不動），重播時才不會停在半截
+  const d = drawing;
+  const pending: PerfInput[] = d
+    ? [
+        ...(d.lifted ? [] : [{ type: 'lift' as const, no: d.no }]),
+        { type: 'finish', no: d.no, ...finishFields(d) },
+      ]
+    : [];
   const name = `04-空間-演出-${savedAt}.json`;
-  const a = document.createElement('a');
-  const url = URL.createObjectURL(blob);
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  try {
+    const file = recorder.toFile({ w: window.innerWidth, h: window.innerHeight }, savedAt, pending);
+    const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+    const a = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (err) {
+    console.error(err);
+    status('存檔失敗（看 console），這一場的記錄還在，可以再存一次');
+    return;
+  }
   recorder.markSaved();
   status(`已存檔：${name}`);
 }
