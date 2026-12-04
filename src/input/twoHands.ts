@@ -12,6 +12,7 @@
 import { handNumber } from './fingers';
 import {
   grabPoint,
+  handScale,
   type Landmark,
   nextPinched,
   type PinchParams,
@@ -47,6 +48,8 @@ export type HandSide = {
   palmY: number;
   /** 手掌大小（手腕到食指根，畫面高的比例）；沒看到是 null。認拍手用 */
   palmSize: number | null;
+  /** 手在畫面上的放大倍率（越靠近鏡頭越大，見 handScale）；量不出來、沒看到是 null。右手推拉用 */
+  scale: number | null;
 };
 
 /** 沒看到手之後還維持原狀多久（ms） */
@@ -77,6 +80,7 @@ const fresh = (): Track => ({
   palmX: 0.5,
   palmY: 0.5,
   palmSize: null,
+  scale: null,
   lastSeenMs: -1e9,
   pinchVotes: 0,
   labelVotes: 0,
@@ -210,6 +214,7 @@ export class TwoHands {
       s.palmY = pc.y;
     }
     s.palmSize = palmSize(lm, ctx.aspect);
+    s.scale = handScale(lm, ctx.aspect, det.world);
     s.seen = true;
     s.held = false;
     s.lastSeenMs = nowMs;

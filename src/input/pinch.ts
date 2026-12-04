@@ -121,6 +121,45 @@ export function palmCenter(lm: Landmark[]): { x: number; y: number } | null {
   return { x: 1 - x / PALM.length, y: y / PALM.length };
 }
 
+/** 量遠近用的手掌骨架：手腕到四個指根、指根之間（手指怎麼彎、捏不捏都不影響） */
+const PALM_SPANS: readonly (readonly [number, number])[] = [
+  [0, 5],
+  [0, 9],
+  [0, 13],
+  [0, 17],
+  [5, 9],
+  [9, 13],
+  [13, 17],
+  [5, 17],
+];
+/** 3D 骨架在畫面平面上的投影總長短於這麼多（公尺）就不算：整個手掌正對著鏡頭的方向，量不準 */
+const MIN_WORLD_SPAN = 0.02;
+
+/**
+ * 手在畫面上的放大倍率（越靠近鏡頭越大）：手掌骨架在畫面上的總長 ÷ 它真實的總長。
+ * world = 3D 關節點（公尺，方向跟相機畫面一樣）。分母只算那幾段在畫面平面上的投影（丟掉 z）：
+ * 手掌轉向側面時，畫面上變短、投影也一起變短，比值不變，剩下的就只有遠近。
+ * 沒有 world 時分母當 1（等於畫面上的長度，手一轉就會變）。只拿來比前後兩格的比例，單位不重要。
+ */
+export function handScale(lm: Landmark[], aspect = 1, world?: Landmark[]): number | null {
+  let image = 0;
+  let real = 0;
+  for (const [a, b] of PALM_SPANS) {
+    const p = lm[a];
+    const q = lm[b];
+    if (!p || !q) return null;
+    image += dist(p, q, aspect);
+    if (!world) continue;
+    const wp = world[a];
+    const wq = world[b];
+    if (!wp || !wq) return null;
+    real += dist(wp, wq);
+  }
+  if (image <= 1e-6) return null;
+  if (!world) return image;
+  return real >= MIN_WORLD_SPAN ? image / real : null;
+}
+
 /** 直向範圍的上下限（相機畫面高的比例） */
 export const REACH_MIN = 0.45;
 export const REACH_MAX = 0.9;

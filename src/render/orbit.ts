@@ -35,3 +35,14 @@ export function orbitOffset(offset: Vec, yaw: number, pitch: number, margin: num
   }
   return o;
 }
+
+/**
+ * 鏡頭沿著視線往前、往後：forward > 0 靠近注視點、< 0 退後；方向不變。
+ * 照比例走（距離 × e^−forward）：遠的時候一步大、近的時候一步小，手感一樣。距離夾在 min..max。
+ */
+export function dollyOffset(offset: Vec, forward: number, min: number, max: number): Vec {
+  const r = Math.hypot(offset.x, offset.y, offset.z);
+  if (r < 1e-9) return { ...offset };
+  const k = Math.max(min, Math.min(max, r * Math.exp(-forward))) / r;
+  return { x: offset.x * k, y: offset.y * k, z: offset.z * k };
+}

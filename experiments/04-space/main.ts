@@ -22,7 +22,7 @@ import {
   disposeBackdrop,
   loadBackdrop,
 } from '../../src/render/backdrop';
-import { orbitOffset } from '../../src/render/orbit';
+import { dollyOffset, orbitOffset } from '../../src/render/orbit';
 import {
   canCapture,
   capturePixelRatio,
@@ -664,7 +664,7 @@ renderer.domElement.addEventListener('pointercancel', (e) => {
   liftDraw(mouseX, mouseY);
 });
 
-// ---------- 手勢：左手捏＝畫，右手捏住拖＝轉（流程在 src/input/handControls.ts，三頁共用） ----------
+// ---------- 手勢：左手捏＝畫，右手捏住拖＝轉、捏著推拉＝前後（流程在 src/input/handControls.ts，三頁共用） ----------
 const hand = new HandControls({
   settings: state.hand,
   penDown: (x, y) => {
@@ -681,6 +681,12 @@ const hand = new HandControls({
   // 像撥地球儀：手往右拉，植物正面往右走
   grab: (yaw, pitch) => orbitBy(yaw, pitch),
   grabGain: { x: -GRAB_YAW, y: GRAB_PITCH },
+  // 右手捏著往螢幕推＝鏡頭往前、往回拉＝往後（跟滾輪一樣沿著視線走）
+  push: (forward) => {
+    dollyBy(forward);
+    lastInteract = performance.now();
+  },
+  pushSettings: state.push,
   // 1–4 → 前四種；六 → 第五種（丁香）
   number: (n) => {
     if (replayBusy()) return;
@@ -699,7 +705,7 @@ const hand = new HandControls({
   },
   clapSettings: state.clap,
   status,
-  help: '兩隻手：左手捏＝下筆、鬆開＝收筆；右手捏住拖＝轉畫面；右手比 1、2、3、4 半秒＝換植物，比六（拇指小指）＝丁香；拍手＝整園枯',
+  help: '兩隻手：左手捏＝下筆、鬆開＝收筆；右手捏住拖＝轉畫面，捏著往螢幕推＝往前、往回拉＝往後；右手比 1、2、3、4 半秒＝換植物，比六（拇指小指）＝丁香；拍手＝整園枯',
 });
 
 async function toggleHand() {
@@ -1678,6 +1684,26 @@ function orbitBy(yaw: number, pitch: number) {
   if (replayBusy()) return;
   const o = camera.position.clone().sub(controls.target);
   const next = orbitOffset({ x: o.x, y: o.y, z: o.z }, yaw, pitch, PITCH_MARGIN);
+  camera.position.set(
+    controls.target.x + next.x,
+    controls.target.y + next.y,
+    controls.target.z + next.z,
+  );
+}
+
+/**
+ * 鏡頭沿著視線往前、往後（照比例，見 dollyOffset）：forward > 0 靠近注視點。
+ * 遠近的範圍跟滾輪一樣（controls.minDistance..maxDistance）。
+ */
+function dollyBy(forward: number) {
+  if (replayBusy()) return;
+  const o = camera.position.clone().sub(controls.target);
+  const next = dollyOffset(
+    { x: o.x, y: o.y, z: o.z },
+    forward,
+    controls.minDistance,
+    controls.maxDistance,
+  );
   camera.position.set(
     controls.target.x + next.x,
     controls.target.y + next.y,

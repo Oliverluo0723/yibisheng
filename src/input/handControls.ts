@@ -1,14 +1,15 @@
 /**
  * 手勢的整套流程，02 筆（2D）、03 景深（2.5D）、04 空間（3D）共用：
- * 開關攝影機、面板設定、兩個游標、左手捏＝下筆／放開＝收筆、右手捏住拖、右手比數字、兩手拍一下。
+ * 開關攝影機、面板設定、兩個游標、左手捏＝下筆／放開＝收筆、右手捏住拖、右手捏著推拉、右手比數字、兩手拍一下。
  * 右下角的鏡像小畫面疊上關節的點點，底下一行小字寫現在把兩隻手認成什麼。
- * 每一頁只要說「下筆、收筆、拖了多少、比了幾」各要做什麼（HandControlsOptions）。
+ * 每一頁只要說「下筆、收筆、拖了多少、推拉了多少、比了幾」各要做什麼（HandControlsOptions）。
  *
  * 跟畫圖用的函式庫無關：p5 或 three.js 的頁面都一樣接。
  */
 import { fold, type Panel, slider, toggle } from '../ui/panels';
 import { type ClapConfig, ClapDetector, defaultClap, type Palm } from './clap';
 import { StableCount } from './fingers';
+import { GrabPush } from './grabPush';
 import { GrabSpin } from './grabSpin';
 import { HandTracker } from './hand';
 import { autoReach, defaultPinchParams, INDEX_TIP, screenFromGrab, THUMB_TIP } from './pinch';
@@ -47,12 +48,22 @@ export type ClapSettings = ClapConfig & { enabled: boolean };
 export const defaultClapSettings = (): ClapSettings => ({ enabled: true, ...defaultClap() });
 
 /**
+ * 右手捏著推拉的設定：enabled = 認不認；gain = 手的遠近每變 1（ln 倍率），push 收到多少；
+ * reverse = 反過來（手往鏡頭推時給負的）。
+ */
+export type PushSettings = { enabled: boolean; gain: number; reverse: boolean };
+
+export const defaultPushSettings = (): PushSettings => ({ enabled: true, gain: 2, reverse: false });
+
+/**
  * 拍手的時候兩手轉成側面，拇指尖和食指尖在畫面上靠得很近，可能被當成「捏」。
  * 認到拍手時，從「開始靠攏」再往前這麼久（ms）以來的下筆和轉動，都算這一下連帶的、要收回。
  */
 export const CLAP_UNDO_LEAD_MS = 150;
 /** 認到拍手之後至少這麼久（ms）、而且兩手都鬆開了，才再接受捏（下筆、轉） */
 const CLAP_MUTE_MS = 400;
+/** 小字寫「推」「拉」之後留多久（ms）：推拉是一小段一小段給的，免得字一直閃回「轉」 */
+const PUSH_TAG_MS = 300;
 /** 轉動的紀錄留多久（ms）：要夠蓋住一次拍手（靠攏的時間窗 + 追丟的寬限） */
 const GRAB_LOG_MS = 1500;
 
@@ -67,11 +78,19 @@ export type HandControlsOptions = {
   grab?(dx: number, dy: number): void;
   /** 抓點每移動畫面寬（高）的 1 倍，grab 收到多少 */
   grabGain?: { x: number; y: number };
+  /**
+   * 右手捏著往鏡頭推、往回拉（選用；沒給就不認前後）。d = 手靠近了多少（ln 倍率）× pushSettings.gain：
+   * 手往鏡頭推為正、往回拉為負（reverse 開著時反過來）。每個畫面格最多一次，放開就停、沒有慣性。
+   * 可以跟 grab 同時來（邊拖邊推）。
+   */
+  push?(d: number): void;
+  /** 推拉的設定（每格讀）；沒給用預設 */
+  pushSettings?: PushSettings;
   /** 右手比的數字（1–4、6），同一個數字撐半秒才報一次；5（張開手掌）不報 */
   number?(n: number): void;
   /**
    * 兩手拍一下（選用；沒給就完全不認拍手）。since = 這一下的起點（ms，跟 performance.now 同一個時鐘）：
-   * 這之後才下的、手畫的筆由頁面收回（不留植物）。這之後右手轉的畫面在呼叫前已經轉回去、慣性也停了。
+   * 這之後才下的、手畫的筆由頁面收回（不留植物）。這之後右手轉的、推拉的畫面在呼叫前已經轉回去、慣性也停了。
    * 呼叫完之後如果左手還在畫（下筆比 since 早），照常收筆。
    */
   clap?(since: number): void;
@@ -179,6 +198,12 @@ export class HandControls {
   private leftWasPinched = false;
   private penIsDown = false;
   private readonly pending = { x: 0, y: 0 };
+  private readonly pusher = new GrabPush();
+  /** 還沒送出去的推拉 */
+  private pendingPush = 0;
+  /** 最近一次推拉的方向（手往鏡頭推 +1、往回拉 −1）與小字留到什麼時候 */
+  private pushDir = 0;
+  private pushTagUntil = 0;
   private readonly penCursor: HTMLDivElement;
   private readonly grabCursor: HTMLDivElement;
   private statusTimer: ReturnType<typeof setTimeout> | undefined;
@@ -188,8 +213,8 @@ export class HandControls {
   /** 拍手之後暫時不接受捏（直到這個時間、而且兩手都鬆開） */
   private muted = false;
   private muteUntil = 0;
-  /** 最近送出去的轉動（拍手時要轉回去） */
-  private grabLog: { t: number; dx: number; dy: number }[] = [];
+  /** 最近送出去的轉動與推拉（拍手時要轉回去） */
+  private grabLog: { t: number; dx: number; dy: number; dz: number }[] = [];
   /** 右下角的小畫面：影像、疊在上面的手、底下的小字 */
   private readonly preview: HTMLDivElement;
   private readonly dots: HTMLCanvasElement;
@@ -265,6 +290,9 @@ export class HandControls {
       this.leftWasPinched = false;
       this.pending.x = 0;
       this.pending.y = 0;
+      this.pusher.stop();
+      this.pendingPush = 0;
+      this.pushTagUntil = 0;
       this.clapDetector.reset();
       this.muted = false;
       this.grabLog = [];
@@ -307,13 +335,15 @@ export class HandControls {
     const dy = this.pending.y + c.y;
     this.pending.x = 0;
     this.pending.y = 0;
-    if ((dx !== 0 || dy !== 0) && this.o.grab) {
-      this.o.grab(dx, dy);
-      if (this.o.clap) {
-        this.grabLog.push({ t: nowMs, dx, dy });
-        while (this.grabLog.length > 0 && nowMs - (this.grabLog[0]?.t ?? nowMs) > GRAB_LOG_MS)
-          this.grabLog.shift();
-      }
+    const dz = this.pendingPush;
+    this.pendingPush = 0;
+    const turned = dx !== 0 || dy !== 0;
+    if (turned) this.o.grab?.(dx, dy);
+    if (dz !== 0) this.o.push?.(dz);
+    if ((turned || dz !== 0) && this.o.clap) {
+      this.grabLog.push({ t: nowMs, dx, dy, dz });
+      while (this.grabLog.length > 0 && nowMs - (this.grabLog[0]?.t ?? nowMs) > GRAB_LOG_MS)
+        this.grabLog.shift();
     }
 
     const L = t.left;
@@ -332,7 +362,7 @@ export class HandControls {
   }
 
   /**
-   * 小字：現在把兩隻手認成什麼（– 沒看到、開、捏、畫、轉、比的數字），換了就亮一下；
+   * 小字：現在把兩隻手認成什麼（– 沒看到、開、捏、畫、轉、推、拉、比的數字），換了就亮一下；
    * 拍手、比數字那種一下的事寫在右邊，留一會兒。
    */
   private renderTags(nowMs: number) {
@@ -344,9 +374,13 @@ export class HandControls {
     const right = !R.seen
       ? '–'
       : R.pinched
-        ? this.o.grab && !this.muted
-          ? '轉'
-          : '捏'
+        ? nowMs < this.pushTagUntil
+          ? this.pushDir > 0
+            ? '推'
+            : '拉'
+          : this.o.grab && !this.muted
+            ? '轉'
+            : '捏'
         : counting
           ? String(n)
           : '開';
@@ -482,6 +516,23 @@ export class HandControls {
       this.pending.x += s.x;
       this.pending.y += s.y;
     }
+    if (this.o.push) {
+      const cfg = this.o.pushSettings ?? defaultPushSettings();
+      const g = this.tracker.motion.right.latest ?? { x: R.grabX, y: R.grabY };
+      // 寬限期裡遠近是舊的：這一格不量
+      const d = this.pusher.frame(
+        cfg.enabled && R.seen && R.pinched && !this.muted,
+        R.held ? null : R.scale,
+        g.x * this.tracker.aspect,
+        g.y,
+        t,
+      );
+      if (d !== 0) {
+        this.pendingPush += d * cfg.gain * (cfg.reverse ? -1 : 1);
+        this.pushDir = Math.sign(d);
+        this.pushTagUntil = t + PUSH_TAG_MS;
+      }
+    }
     if (this.o.number) {
       const n = this.vote.update(
         R.seen && !R.held && !R.pinched && !this.muted ? R.fingers : null,
@@ -501,7 +552,7 @@ export class HandControls {
 
   /**
    * 拍手：兩隻手這一格都真的看到時才有手掌位置（寬限期裡沿用的舊位置不算）。
-   * 認到了：這一下連帶的轉動轉回去、慣性停掉；交給頁面收回連帶的筆；暫時不接受捏。
+   * 認到了：這一下連帶的轉動與推拉轉回去、慣性停掉；交給頁面收回連帶的筆；暫時不接受捏。
    */
   private detectClap(t: number) {
     const cfg = this.o.clapSettings ?? defaultClapSettings();
@@ -531,18 +582,24 @@ export class HandControls {
     const R = this.tracker.right;
     this.ripple = { t, x: 1 - (L.palmX + R.palmX) / 2, y: (L.palmY + R.palmY) / 2 };
     const since = r.startedAt - CLAP_UNDO_LEAD_MS;
-    // 轉動：還沒送出去的丟掉、慣性停掉、這一下以來送出去的轉回去
+    // 轉動與推拉：還沒送出去的丟掉、慣性停掉、這一下以來送出去的轉回去
     this.spin.stop();
     this.pending.x = 0;
     this.pending.y = 0;
+    this.pusher.stop();
+    this.pendingPush = 0;
+    this.pushTagUntil = 0;
     let ux = 0;
     let uy = 0;
+    let uz = 0;
     for (const g of this.grabLog) {
       if (g.t < since) continue;
       ux += g.dx;
       uy += g.dy;
+      uz += g.dz;
     }
     this.grabLog = [];
+    if (uz !== 0) this.o.push?.(-uz);
     if ((ux !== 0 || uy !== 0) && this.o.grab) this.o.grab(-ux, -uy);
     this.muted = true;
     this.muteUntil = t + CLAP_MUTE_MS;
@@ -609,4 +666,16 @@ export function clapSettingsUI(
   slider(panel, '至少靠近（手掌）', c, 'travel', 0.5, 3, 0.1, changed, adv);
   slider(panel, '多近算合起來（手掌）', c, 'closeGap', 0.3, 2, 0.05, changed, adv);
   slider(panel, '追丟前多近才算（手掌）', c, 'nearGap', 1, 4, 0.1, changed, adv);
+}
+
+/** 面板上「右手推拉」的設定列：開關、靈敏度、方向（只有接了 push 的頁面才放） */
+export function pushSettingsUI(
+  panel: Panel,
+  c: PushSettings,
+  changed?: () => void,
+  parent: HTMLElement = panel.body,
+): void {
+  toggle(panel, '認推拉', c, 'enabled', changed, parent);
+  slider(panel, '前後靈敏度', c, 'gain', 0.5, 5, 0.1, changed, parent);
+  toggle(panel, '前後反過來（推＝退後）', c, 'reverse', changed, parent);
 }

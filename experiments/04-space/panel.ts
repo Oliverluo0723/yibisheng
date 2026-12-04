@@ -7,6 +7,8 @@ import {
   clapSettingsUI,
   type HandSettings,
   handSettingsUI,
+  type PushSettings,
+  pushSettingsUI,
 } from '../../src/input/handControls';
 import { formatElapsed } from '../../src/render/videoCapture';
 import { applyMood, type BotanicaParams, type Mood } from '../../src/sound/botanica/params';
@@ -97,6 +99,8 @@ export type State = {
   bg: { choice: string; solid: string };
   /** 手勢設定（見 src/input/handControls.ts） */
   hand: HandSettings;
+  /** 右手捏著推拉＝鏡頭前後：認不認、靈敏度、方向（見 src/input/grabPush.ts） */
+  push: PushSettings;
   /** 拍手＝一拍枯園：認不認、靈敏度（見 src/input/clap.ts） */
   clap: ClapSettings;
   /** 畫面處理（試玩版），見 effects.ts */
@@ -285,6 +289,8 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
         renderSound(parent);
       } else if (tab === '手') {
         handSettingsUI(panel, s.hand, changed, parent);
+        section(panel, '右手捏著往螢幕推＝畫面往前、往回拉＝往後', parent);
+        pushSettingsUI(panel, s.push, changed, parent);
         section(panel, '拍手＝一拍枯園（不能復原；寧可多拍一次也不要誤觸）', parent);
         clapSettingsUI(panel, s.clap, changed, parent);
       } else {
@@ -700,7 +706,7 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   const handBtn = el('button', 'ui-dock-btn', '手');
   handBtn.classList.add('perform-keep');
   handBtn.title =
-    'T　用手畫（要開攝影機）：左手捏住拇指和食指＝下筆、鬆開＝收筆；右手捏住拖＝轉畫面；' +
+    'T　用手畫（要開攝影機）：左手捏住拇指和食指＝下筆、鬆開＝收筆；右手捏住拖＝轉畫面、捏著往螢幕推＝往前、往回拉＝往後；' +
     '右手比 1–4 半秒＝換植物、比六（拇指小指）＝丁香；兩手拍一下＝整園枯（不能復原）';
   handBtn.onclick = () => actions.toggleHand();
   top.append(handBtn);

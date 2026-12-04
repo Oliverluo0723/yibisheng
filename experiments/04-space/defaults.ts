@@ -333,6 +333,11 @@ export const defaultState = (): State => ({
     presence: 0.5, // 在場（0.1–0.95）
     track: 0.5, // 追蹤（0.1–0.95）
   },
+  push: {
+    enabled: true, // 認推拉（右手捏著往螢幕推＝畫面往前、往回拉＝往後）
+    gain: 2, // 前後靈敏度（0.5–5）：手靠近鏡頭一成，鏡頭離注視點近大約兩成
+    reverse: false, // 前後反過來（推＝退後）
+  },
   clap: {
     enabled: true, // 認拍手
     // 拍手靈敏度
