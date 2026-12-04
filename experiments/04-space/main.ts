@@ -57,6 +57,7 @@ import { BG_SOLID, createUI, SPECIES, type State } from './panel';
 import {
   type PerfData,
   type PerfEvent,
+  type PerfInput,
   type PerformanceFile,
   PerformanceRecorder,
   parsePerformance,
@@ -66,7 +67,7 @@ import {
 import { type LeafTex, makeLeafTextures, PlantView } from './plantView';
 import { RecordComposite } from './recordComposite';
 import { recordStatus, recordToggle, sameView, takesRecordKey, type ViewSize } from './recordUi';
-import { applyGroups, cameraAt, groupsOf, Takeover, Timeline } from './replay';
+import { applyGroups, cameraAt, groupsOf, sanitizeStart, Takeover, Timeline } from './replay';
 import { heatLabel, soundKind, witherLeadMs } from './soundMode';
 import { SoundProbe } from './soundProbe';
 import { GrassView, type Grower, LILY_RED, LilacView, LilyView, StockView } from './species';
@@ -74,6 +75,8 @@ import { niceStep, StrokeGrid } from './strokeGrid';
 
 /** 面板上所有能調的東西的預設值：見 defaults.ts */
 const state: State = defaultState();
+/** 重播時檔案裡一筆的葉、莖不對就用這組（預設值） */
+const STROKE_FALLBACK = { leaf: defaultState().leaf, stem: defaultState().stem };
 const ui = { palette: 0, color: 0, auto: false, autoNext: 0, hand: false };
 const penParams = defaultPen();
 const pen = new SpringPen(penParams);
@@ -467,13 +470,13 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 });
 
 /** 現在正對鏡頭、穿過注視點的那個面，和那個面上一個螢幕像素有多長 */
-function facingPlane() {
+/** viewH：換算像素用的畫面高度（重播時用錄的時候的高度，格子大小才一樣） */
+function facingPlane(viewH = window.innerHeight) {
   const normal = new THREE.Vector3();
   camera.getWorldDirection(normal).negate();
   const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, controls.target);
   const dist = camera.position.distanceTo(controls.target);
-  const worldPerPx =
-    (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / window.innerHeight;
+  const worldPerPx = (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / viewH;
   return { normal, plane, worldPerPx };
 }
 
@@ -499,7 +502,8 @@ function startAudio(): Promise<void> {
 const gridNote = (st: StrokeScene) => `${SPECIES[st.kind]?.name ?? ''} · ${st.points.length} 點`;
 
 /** 下筆：開一株 PlantView、放進 items 與 strokes、網格從這裡開始 */
-function sceneBegin(s: StrokeStart): void {
+/** viewH：格子大小照哪個畫面高度算（重播時傳錄的時候的高度；換了視窗大小格子也一樣） */
+function sceneBegin(s: StrokeStart, viewH = window.innerHeight): void {
   const color = new THREE.Color(s.color);
   const view = new PlantView(color, leafTex, s.leaf, s.stem);
   view.groundY = GROUND_Y;
@@ -507,7 +511,7 @@ function sceneBegin(s: StrokeStart): void {
   items.push({ no: s.no, open: true, view, byHand: s.byHand, downAt: performance.now() });
   strokes.set(s.no, { no: s.no, view, kind: s.kind, color, points: [s.start], samples: [] });
   // 格子大小照下筆這一刻的遠近（重播時鏡頭這一刻也在同一個位置）
-  grid.begin(camera, controls.target, niceStep(GRID_CELL_PX * facingPlane().worldPerPx));
+  grid.begin(camera, controls.target, niceStep(GRID_CELL_PX * facingPlane(viewH).worldPerPx));
 }
 
 /** 一段莖 a → b（半徑 r）；main＝放開前畫的，算進主幹的點（收筆漸細那段不算） */
@@ -606,6 +610,8 @@ function beginDraw(x: number, y: number, byHand = false): boolean {
     stem: { ...state.stem },
     byHand,
   };
+  // 形狀類剛改、250 ms 的比對還沒記到：先記，重播時這一筆才會用到一樣的值
+  recorder.settings(groupsOf(state, ui.palette));
   sceneBegin(s);
   recorder.push({ type: 'down', s });
   const first = pen.reset(x, y);
@@ -728,18 +734,25 @@ function stepHand(now: number, dtMs: number) {
 }
 
 /** 現場的長出來：種子、熱度在這一刻量，交給 sceneFinish */
-function finishDrawing() {
-  const d = drawing;
-  if (!d) return;
-  drawing = null;
+/** 收完一筆時長出來要的值（存檔時還在畫的那一筆也用這個，補在檔案結尾） */
+function finishFields(d: Drawing) {
   const n = strokes.get(d.no)?.points.length ?? 0;
-  const f = {
+  return {
     seed: hashString(`${performance.now()}-${n}`),
     // 放開那一刻的熱度決定它長多少（押花樹）
     heat: heat.value(performance.now()),
     grow: state.grow.enabled,
     normal: d.normal,
   };
+}
+
+function finishDrawing() {
+  const d = drawing;
+  if (!d) return;
+  drawing = null;
+  // 形狀類剛改、250 ms 的比對還沒記到：先記，重播時這一筆才會用到一樣的值
+  recorder.settings(groupsOf(state, ui.palette));
+  const f = finishFields(d);
   sceneFinish(d.no, f);
   recorder.push({ type: 'finish', no: d.no, ...f });
 }
@@ -1126,15 +1139,29 @@ function savePerformance(): void {
     return;
   }
   const savedAt = Date.now();
-  const file = recorder.toFile({ w: window.innerWidth, h: window.innerHeight }, savedAt);
-  const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+  // 還在畫的那一筆：檔案結尾補上放開、長出來（記錄本身不動），重播時才不會停在半截
+  const d = drawing;
+  const pending: PerfInput[] = d
+    ? [
+        ...(d.lifted ? [] : [{ type: 'lift' as const, no: d.no }]),
+        { type: 'finish', no: d.no, ...finishFields(d) },
+      ]
+    : [];
   const name = `04-空間-演出-${savedAt}.json`;
-  const a = document.createElement('a');
-  const url = URL.createObjectURL(blob);
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  try {
+    const file = recorder.toFile({ w: window.innerWidth, h: window.innerHeight }, savedAt, pending);
+    const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+    const a = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (err) {
+    console.error(err);
+    status('存檔失敗（看 console），這一場的記錄還在，可以再存一次');
+    return;
+  }
   recorder.markSaved();
   status(`已存檔：${name}`);
 }
@@ -1249,7 +1276,11 @@ function holdShape(r: Replay): boolean {
 function playEvent(r: Replay, e: PerfEvent): void {
   switch (e.type) {
     case 'down':
-      sceneBegin(e.s);
+      // 檔案是別人給的：種類、顏色、葉、莖換成安全的值再種
+      sceneBegin(
+        sanitizeStart(e.s, STROKE_FALLBACK, SPECIES.length),
+        r.data.viewH ?? window.innerHeight,
+      );
       break;
     case 'seg':
       sceneSegment(e.no, e.a, e.b, e.r, e.main);
@@ -1285,12 +1316,17 @@ async function startReplay(mp4: boolean): Promise<void> {
     status('這一場還沒有任何一筆');
     return;
   }
-  if (replayBusy()) return;
+  if (replayBusy()) {
+    if (replayStarting) status('重播準備中，等它開始');
+    return;
+  }
   if (mp4 && (capture.recording || recordRatio !== null || recBusy)) {
     status('正在錄 mp4：先按 V 停掉，再重播並錄成 mp4');
     return;
   }
   replayStarting = true;
+  // 開始前要等聲音、葉子（最多幾秒）：先讓人知道按到了
+  status('重播準備中…');
   /** 這次呼叫自己開了錄影（出錯時要收掉的只有這一個） */
   let startedRecording = false;
   try {
@@ -1478,7 +1514,7 @@ function endSettle(): void {
 }
 
 /**
- * 打開演出檔：讀檔、驗證；正在重播就先停；這一場有筆又還沒存就先問；然後載入、直接開始重播。
+ * 打開演出檔：讀檔、驗證；這一場有筆又還沒存就先問（取消的話正在播的重播照常）；正在重播就停；然後載入、直接開始重播。
  * 載入（recorder.load）之前把會早退的都先做完，載入之後馬上同步進 startReplay，不會停在「載入了卻沒播」。
  */
 async function openPerformance(file: File): Promise<void> {
@@ -1503,18 +1539,16 @@ async function openPerformance(file: File): Promise<void> {
     status('這個檔裡沒有任何一筆');
     return;
   }
-  if (replay) stopReplay(false);
+  // 先問再停：按了取消，正在播的重播照常播下去
   if (recorder.dirty && recorder.strokeCount > 0) {
     const answer = await panel.askUnsaved();
     if (answer === 'cancel') {
-      // 上面停下重播時鏡頭可能還在退：退完時也說「沒有打開」，不要說重播停在哪
-      if (settling) settling.done = '沒有打開';
       status('沒有打開');
       return;
     }
     if (answer === 'save') savePerformance();
   }
-  // 問的時候又按了重播
+  // 正在重播（或問的時候按了重播）：停掉再打開
   if (replay) stopReplay(false);
   if (replayStarting) {
     status('重播正在準備，等它開始後再打開');

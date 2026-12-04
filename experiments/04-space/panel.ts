@@ -721,17 +721,11 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   const menu = actions.replayMenu;
   let replaying = false;
   const replayBtn = menu ? el('button', 'ui-dock-btn ui-action', '重播') : null;
-  const replayPop = el('div', 'ui-pop');
+  // 樣式在 index.html（.ui-replay-pop、.ui-replay-list）：表演模式（介面收起來）也看得到、按得到
+  const replayPop = el('div', 'ui-pop ui-replay-pop');
   replayPop.hidden = true;
-  replayPop.style.width = 'auto';
-  // 表演模式（介面收起來）也按得到「重播」：.ui-pop 藏介面時會透明，這個要看得到、按得到
-  replayPop.style.opacity = '1';
-  replayPop.style.pointerEvents = 'auto';
-  // 直排的版面放在裡面那一層：.ui-pop 本身不能有 inline 的 display，不然蓋過 [hidden]、關不掉
-  const replayList = el('div');
-  replayList.style.display = 'flex';
-  replayList.style.flexDirection = 'column';
-  replayList.style.gap = '6px';
+  // 直排的版面放在裡面那一層：.ui-pop 本身不能有 display，不然蓋過 [hidden]、關不掉
+  const replayList = el('div', 'ui-replay-list');
   replayPop.append(replayList);
   if (replayBtn && menu) {
     // 打開檔案：只收演出檔（.json）
@@ -763,7 +757,6 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
     ] as const) {
       const b = el('button', 'ui-dock-btn ui-action', label);
       b.title = title;
-      b.style.width = '100%';
       b.onclick = () => {
         replayPop.hidden = true;
         fn();
@@ -951,27 +944,24 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
   function askUnsaved(): Promise<'save' | 'discard' | 'cancel'> {
     asking?.('cancel');
     return new Promise((resolve) => {
-      const box = el('div', 'ui-pop');
+      // 樣式在 index.html（.ui-ask）：畫面正中，藏介面（H、表演模式）時也看得到、按得到
+      const box = el('div', 'ui-pop ui-ask');
       box.setAttribute('role', 'dialog');
-      Object.assign(box.style, {
-        left: '50%',
-        top: '50%',
-        transform: 'translate(-50%, -50%)',
-        width: 'auto',
-        zIndex: '30',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        // 藏介面（H、表演模式）時 .ui-pop 會透明：這個要看得到、按得到
-        opacity: '1',
-        pointerEvents: 'auto',
-      });
+      box.setAttribute('aria-modal', 'true');
       box.append(el('div', 'ui-sub', '現在這一場還沒存，要先存嗎？'));
-      const row = el('div');
-      Object.assign(row.style, { display: 'flex', gap: '7px' });
+      const row = el('div', 'ui-ask-row');
+      /** 問的時候：Esc＝取消；其他按鍵不交給頁面的快速鍵（不然按 C 會清空），按鈕照常能用 Tab、Enter */
+      const onKey = (ev: KeyboardEvent) => {
+        ev.stopImmediatePropagation();
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          done('cancel');
+        }
+      };
       const done = (v: 'save' | 'discard' | 'cancel') => {
         if (asking !== done) return;
         asking = null;
+        window.removeEventListener('keydown', onKey, true);
         box.remove();
         resolve(v);
       };
@@ -986,18 +976,48 @@ export function createUI(s: State, pen: PenParams, actions: Actions) {
       }
       box.append(row);
       asking = done;
+      window.addEventListener('keydown', onKey, true);
       document.body.append(box);
+      // 鍵盤焦點放在第一顆（先存檔）：Enter 就是存，Tab 換下一顆
+      row.querySelector('button')?.focus();
     });
   }
 
   render();
   renderBar();
 
+  // 正在拖滑桿的時候不整個重畫（重播中記錄的設定一變就會 refresh，重畫會把拖到一半的滑桿換掉）：
+  // 只更新各控制項的值，放開後再重畫
+  let dragging = false;
+  let pendingRender = false;
+  document.addEventListener(
+    'pointerdown',
+    (ev) => {
+      if (ev.target instanceof HTMLInputElement && ev.target.type === 'range') dragging = true;
+    },
+    true,
+  );
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    if (pendingRender) {
+      pendingRender = false;
+      render();
+    }
+  };
+  window.addEventListener('pointerup', endDrag, true);
+  window.addEventListener('pointercancel', endDrag, true);
+
   return {
-    /** 種、色、紙、景變了：重畫前台，「此種」分頁也跟著換 */
+    /** 種、色、紙、景變了：重畫前台，「此種」分頁也跟著換（正在拖滑桿時先只更新值，放開再重畫） */
     refresh() {
       handBtn.classList.toggle('on', actions.hand());
       renderBar();
+      if (dragging) {
+        panel.refresh();
+        pendingRender = true;
+        return;
+      }
       render();
     },
     updateBackground() {

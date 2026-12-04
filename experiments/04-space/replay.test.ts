@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
 import { defaultState } from './defaults';
 import type { FxParams } from './effects';
-import type { PerfEvent } from './performance';
-import { applyGroups, cameraAt, groupsOf, Takeover, Timeline } from './replay';
+import type { PerfEvent, StrokeStart } from './performance';
+import { applyGroups, cameraAt, groupsOf, sanitizeStart, Takeover, Timeline } from './replay';
 
 const v = { x: 0, y: 0, z: 0 };
 const seg = (t: number, no: number): PerfEvent => ({
@@ -256,4 +256,40 @@ test('跟筆鏡頭的設定不在演出檔的任何一類', () => {
   other.view.fog = 0.3;
   applyGroups(s, { scene: groupsOf(other, 0).scene });
   expect(s.followCam).toEqual(before);
+});
+
+test('檔案裡一筆的種類、顏色、葉、莖不對時換成安全的值', () => {
+  const d = defaultState();
+  const fallback = { leaf: d.leaf, stem: d.stem };
+  const bad = {
+    no: 3,
+    start: { x: 1, y: 2, z: 3 },
+    kind: 99,
+    color: 'red; nope',
+    leaf: { size: 'big', curl: 0.3, extra: 1 },
+    stem: null,
+    byHand: false,
+  } as unknown as StrokeStart;
+  const s = sanitizeStart(bad, fallback, 5);
+  expect(s.kind).toBe(0);
+  expect(s.color).toBe('#808080');
+  expect(s.leaf).toEqual({ ...d.leaf, curl: 0.3 });
+  expect(s.stem).toEqual(d.stem);
+  expect(s.no).toBe(3);
+  expect(s.start).toEqual({ x: 1, y: 2, z: 3 });
+});
+
+test('檔案裡一筆的值都對時原樣保留', () => {
+  const d = defaultState();
+  const good: StrokeStart = {
+    no: 1,
+    start: { x: 0, y: 0, z: 0 },
+    kind: 2,
+    color: '#A1b2C3',
+    leaf: { ...d.leaf, size: d.leaf.size * 2 },
+    stem: { ...d.stem },
+    byHand: true,
+  };
+  expect(sanitizeStart(good, { leaf: d.leaf, stem: d.stem }, 5)).toEqual(good);
+  expect(sanitizeStart({ ...good, kind: 1.5 }, { leaf: d.leaf, stem: d.stem }, 5).kind).toBe(0);
 });

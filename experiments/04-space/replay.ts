@@ -4,8 +4,15 @@
  */
 import type { V3 } from '../../src/growth/branching3d';
 import type { State } from './panel';
-import type { CameraSample, PerfEvent, SettingsGroup, SettingsSnapshot } from './performance';
+import type {
+  CameraSample,
+  PerfEvent,
+  SettingsGroup,
+  SettingsSnapshot,
+  StrokeStart,
+} from './performance';
 import { SETTINGS_GROUPS } from './performance';
+import type { LeafStyle, StemStyle } from './plantView';
 
 /** 這些事件屬於某一筆 */
 const STROKE_TAIL = new Set(['seg', 'speed', 'lift', 'finish', 'remove']);
@@ -210,4 +217,37 @@ export class Takeover {
       if (g in groups) this.lastApplied[g] = structuredClone(groups[g]);
     }
   }
+}
+
+/** 一層的值：fallback 有的鍵，檔案裡種類一樣（數字還要是有限數）才用檔案的，其餘用 fallback；多的鍵不收 */
+function sameShape<T extends object>(value: unknown, fallback: T): T {
+  const out = { ...fallback } as Record<string, unknown>;
+  if (!isPlain(value)) return out as T;
+  for (const k of Object.keys(fallback)) {
+    if (BLOCKED.has(k) || !Object.hasOwn(value, k)) continue;
+    const v = value[k];
+    const cur = out[k];
+    if (typeof v !== typeof cur || isPlain(v) || Array.isArray(v)) continue;
+    if (typeof v === 'number' && !Number.isFinite(v)) continue;
+    out[k] = v;
+  }
+  return out as T;
+}
+
+/**
+ * 檔案是別人給的：一筆的種類、顏色、葉、莖在套進場景前換成安全的值（讀檔時只檢查了形狀）。
+ * 種類不是 0..kinds−1 的整數用 0；顏色不是 #rrggbb 用灰；葉、莖只收 fallback 有、種類一樣的鍵。
+ */
+export function sanitizeStart(
+  s: StrokeStart,
+  fallback: { leaf: LeafStyle; stem: StemStyle },
+  kinds: number,
+): StrokeStart {
+  return {
+    ...s,
+    kind: Number.isInteger(s.kind) && s.kind >= 0 && s.kind < kinds ? s.kind : 0,
+    color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#808080',
+    leaf: sameShape(s.leaf, fallback.leaf),
+    stem: sameShape(s.stem, fallback.stem),
+  };
 }

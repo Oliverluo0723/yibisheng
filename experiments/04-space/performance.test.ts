@@ -387,3 +387,38 @@ describe('parsePerformance', () => {
     expect(parsePerformance(JSON.parse(JSON.stringify(goodFile())))).toEqual(goodFile());
   });
 });
+
+test('存檔時還在畫的那一筆：檔案結尾補上放開與長出來，記錄本身不動', () => {
+  const h = make();
+  h.at(0);
+  h.rec.reset(snap('a'));
+  h.at(1000);
+  h.rec.push(down(1));
+  h.at(1500);
+  h.rec.push(seg(1));
+  h.at(2000);
+  const f = h.rec.toFile({ w: 1, h: 1 }, 0, [lift(1), finish(1)]);
+  const tail = f.events.slice(-2);
+  expect(tail.map((e) => [e.t, e.type])).toEqual([
+    [2000, 'lift'],
+    [2000, 'finish'],
+  ]);
+  expect(f.durationMs).toBe(2000);
+  // 記錄本身沒有被補：再存一次、不給 pending，就沒有那兩個
+  const again = h.rec.toFile({ w: 1, h: 1 }, 0);
+  expect(again.events.some((e) => e.type === 'finish')).toBe(false);
+});
+
+test('打開的檔重播時帶著錄的時候的畫面高度；這一場自己的沒有', () => {
+  const h = make();
+  h.rec.reset(snap('a'));
+  h.at(100);
+  h.rec.push(down(1));
+  h.at(200);
+  const f = h.rec.toFile({ w: 800, h: 600 }, 0);
+  expect(h.rec.beginReplay().viewH).toBeNull();
+  h.rec.load(f);
+  expect(h.rec.beginReplay().viewH).toBe(600);
+  h.rec.reset(snap('b'));
+  expect(h.rec.beginReplay().viewH).toBeNull();
+});
