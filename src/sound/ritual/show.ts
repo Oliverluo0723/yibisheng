@@ -88,6 +88,11 @@ export class Show {
    * 第一版序 2 小節就跳推、第 6 小節進滿，使用者聽了「太快」，改回序走滿一句、不跳過起。
    */
   quick = false;
+  /**
+   * 第一筆直接進鼓（使用者：「直接重擊進來」）：begin() 不經過序，直接是起（變體 1、第一句沒有反拍），
+   * 起固定走兩句（抄近路也是），所以最快還是第 12 小節進滿。序只留在往下收的尾巴。
+   */
+  direct = false;
   private rng: () => number;
   private shows = 0;
   private sec: Section = 'silent';
@@ -148,6 +153,11 @@ export class Show {
     this.idleAt = null;
     this.clock = 0;
     this.used = Array.from({ length: VARIANTS }, () => Number.NEGATIVE_INFINITY);
+    if (this.direct) {
+      this.sec = 'qi';
+      this.variant = 1;
+      this.used[1] = 0;
+    }
     return this.out({ phraseStart: true });
   }
 
@@ -292,7 +302,7 @@ export class Show {
     this.phraseNo++;
     switch (this.sec) {
       case 'qi':
-        this.variant = 1;
+        this.variant = this.direct ? 2 : 1;
         break;
       case 'tui':
         if (this.phraseNo < TUI_PHRASES) {
@@ -327,7 +337,7 @@ export class Show {
         return h >= l2 ? { to: 'qi', retreat: false } : stay;
       case 'qi':
         if (h < l2 - margin) return { to: 'xu', retreat: true };
-        if (this.quick && h >= l3) return { to: 'tui', retreat: false };
+        if (this.quick && h >= l3 && !this.direct) return { to: 'tui', retreat: false };
         return this.phraseNo + 1 >= QI_PHRASES ? { to: 'tui', retreat: false } : stay;
       case 'tui':
         if (h < l2 - margin) return { to: 'qi', retreat: true };
@@ -410,7 +420,9 @@ export class Show {
       backbeat,
       drop: po,
       root: this.root,
-      gainDb: look.gainDb,
+      // 第一筆直接進鼓時，起與推再低 1 dB（−4、−2.5）：跟滿的差拉開
+      gainDb:
+        this.direct && (this.sec === 'qi' || this.sec === 'tui') ? look.gainDb - 1 : look.gainDb,
       bright,
       instant: o.instant ?? (po && this.barNo === 0),
       gong: o.gong ?? false,

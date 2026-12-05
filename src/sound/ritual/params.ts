@@ -15,6 +15,10 @@ export type ShowParams = {
   idleSec: number;
   /** 抄近路：熱度過翻面門檻（l3）時，起、推各一句就往上（最快第 12 小節進滿；關＝第 20 小節） */
   quick: boolean;
+  /** 第一筆直接進鼓：無聲時放開一筆，拍子從那一下起算、直接進「起」（關＝原本：等小節線、先走「序」） */
+  direct: boolean;
+  /** 進滿前停一拍 */
+  stopBeat: boolean;
 };
 
 export type ExtraName = 'throat' | 'gong' | 'harp' | 'inhale' | 'crack' | 'breath' | 'sprinkle';
@@ -34,6 +38,8 @@ export type RitualParams = {
   sub: Toggle;
   harm: Toggle;
   backbeat: Toggle;
+  /** 尖的一層：拍、金屬、細碎高音，只在滿（層 3） */
+  top: Toggle;
   drone: Toggle;
   bed: Toggle;
   trees: Toggle & {
@@ -57,13 +63,14 @@ export const defaultRitualParams: RitualParams = {
   lowpassHz: 3500,
   pattern: 'auto',
   forceLayer: null,
-  show: { enabled: true, dynamics: 1, idleSec: 6, quick: true },
+  show: { enabled: true, dynamics: 1, idleSec: 6, quick: true, direct: true, stopBeat: true },
   layers: { ...defaultLayerOpts },
   hitLength: 1,
   body: on(),
   sub: on(),
   harm: on(),
   backbeat: on(),
+  top: on(),
   drone: on(),
   bed: on(),
   trees: { ...on(), timbre: 'yin', toneHz: 3000, range: 0.5, maxActive: 0, density: 1 },

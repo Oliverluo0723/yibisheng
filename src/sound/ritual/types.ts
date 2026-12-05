@@ -18,7 +18,8 @@ export type MixName =
   | 'inhale'
   | 'crack'
   | 'breath'
-  | 'sprinkle';
+  | 'sprinkle'
+  | 'top';
 
 export const MIX_NAMES: readonly MixName[] = [
   'body',
@@ -35,6 +36,7 @@ export const MIX_NAMES: readonly MixName[] = [
   'crack',
   'breath',
   'sprinkle',
+  'top',
 ];
 
 /** 低頻重擊與反拍。at 都是 AudioContext 的秒（拍子回呼給的 time） */
@@ -45,6 +47,15 @@ export interface HitVoice {
    */
   low(at: number, vel: number, lenMul: number, semi: number): void;
   backbeat(at: number): void;
+}
+
+/** 尖的一層（只在滿）與重擊起音的尖。都不過總線的低通 */
+export interface TopVoice {
+  /** 每一下低頻重擊開頭很短的寬頻噪音（跟 body 那一路的音量走） */
+  click(at: number, vel: number): void;
+  clap(at: number, vel: number): void;
+  metal(at: number, vel: number): void;
+  hat(at: number, vel: number): void;
 }
 
 /** 低鳴 */
@@ -102,6 +113,8 @@ export interface RitualClock {
   now(): number;
   start(bpm: number): void;
   setBpm(bpm: number, at: number): void;
+  /** 拍子從第 0 小節第 0 格重新走（無聲時放開一筆：鼓型從那一下起算）。沒有實作＝照舊等下一個小節線 */
+  restart?(): void;
   /** 每個十六分音符：time＝AudioContext 秒、sixteenth 0..15、bar 從 0 數。回傳取消訂閱 */
   everySixteenth(fn: (time: number, sixteenth: number, bar: number) => void): () => void;
 }
@@ -118,5 +131,7 @@ export interface RitualOutput {
    */
   setShow(gainDb: number, bright: number, at: number, rampSec: number): void;
   setLevel(name: MixName, v: number): void;
+  /** 從 at 到 until 整個靜音（進滿前停一拍），until 瞬間回來 */
+  cut?(at: number, until: number): void;
   dispose(): void;
 }

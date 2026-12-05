@@ -99,6 +99,33 @@ export const PATTERNS: Record<PatternId, Pattern> = {
   },
 };
 
+type Steps = Readonly<Record<number, number>>;
+// 尖的一層（只在滿）：[一般小節, 樂句第 4 小節]，值＝力度。自己寫的型，小節之內沒有隨機
+const TOP_CLAP: readonly [Steps, Steps] = [
+  { 4: 1, 12: 1 },
+  { 4: 1, 12: 1, 13: 0.5, 15: 0.8 },
+];
+const TOP_METAL: readonly [Steps, Steps] = [
+  { 2: 0.6, 7: 0.5, 10: 0.7, 13: 0.4, 15: 0.6 },
+  { 2: 0.6, 7: 0.5, 10: 0.7, 12: 0.5, 13: 0.6, 14: 0.7, 15: 0.9 },
+];
+const TOP_HAT = [0.5, 0.15, 0.35, 0.15] as const;
+
+/** 尖的一層在這一格：各聲音的力度（0＝不響）；roll＝金屬在半格後再一下（句尾的三十二分音符連打） */
+export function topAt(
+  phraseBar: number,
+  step: number,
+): { clap: number; metal: number; hat: number; roll: boolean } {
+  const alt = phraseBar === 3 ? 1 : 0;
+  const metal = TOP_METAL[alt][step] ?? 0;
+  return {
+    clap: TOP_CLAP[alt][step] ?? 0,
+    metal,
+    hat: TOP_HAT[step % 4] as number,
+    roll: alt === 1 && step >= 12 && metal > 0,
+  };
+}
+
 /** 反拍（第 2、4 拍），層 2 以上 */
 export const BACKBEAT_STEPS: readonly number[] = [4, 12];
 

@@ -25,6 +25,16 @@ export class Clock implements RitualClock {
     t.start();
   }
 
+  /** 從第 0 小節第 0 格重新走：下一格（約 0.1 秒後，Tone 的 lookAhead）就是小節線 */
+  restart(): void {
+    // 離線算圖（驗收頁）：拍子本來就從第 0 格開始，不重設（離線的 Transport 不能這樣停了再起）
+    if (!this.started || Tone.getContext().isOffline) return;
+    const t = Tone.getTransport();
+    t.stop();
+    t.position = 0;
+    t.start();
+  }
+
   /** at 是拍子回呼給的 time，原樣用：速度從那個小節線起換 */
   setBpm(bpm: number, at: number): void {
     Tone.getTransport().bpm.setValueAtTime(bpm, at);

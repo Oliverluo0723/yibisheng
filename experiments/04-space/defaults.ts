@@ -285,6 +285,8 @@ export const defaultState = (): State => ({
         enabled: true, // 開（關 = 原本：層跟熱度、型不變、音量平）
         dynamics: 1, // 起伏幅度：音量與明暗（0 = 各段一樣大聲、一樣亮）（0–1）
         idleSec: 6, // 停手幾秒收（之後每 2 小節退一段到無聲）（2–30）
+        direct: true, // 第一筆直接進鼓：放開的那一下重擊就進來，不走悶的「序」（關 = 原本）
+        stopBeat: true, // 進滿前停一拍
         quick: true, // 快點進高潮：熱度過翻面門檻時，序、起、推各一句就進滿，第 12 小節（關 = 照完整的路走 20 小節）
       },
       lowpassHz: 3500, // 總低通 Hz（1500–6000）
@@ -301,6 +303,7 @@ export const defaultState = (): State => ({
       sub: { enabled: true, volume: 1 }, // 超低（D1）
       harm: { enabled: true, volume: 1 }, // 泛音（重擊的中頻）
       backbeat: { enabled: true, volume: 1 }, // 反拍
+      top: { enabled: true, volume: 1 }, // 尖：拍、金屬、細碎高音，只在滿
       drone: { enabled: true, volume: 1 }, // 低鳴（層 1 以上）
       bed: { enabled: true, volume: 1 }, // 風底（無聲時也在）
       // 樹聲：一株一個 2 小節的動機

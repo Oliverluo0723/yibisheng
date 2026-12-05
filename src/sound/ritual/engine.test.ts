@@ -180,6 +180,9 @@ const branch = (progress?: number): GrowthEvent => ({
 const wither = (kind: WitherEvent['kind']): WitherEvent => ({ kind, x: 0.5, y: 0.5, depth: 1 });
 const params = (edit: (p: RitualParams) => void = () => {}) => {
   const p = freshRitualParams();
+  // 這一份測試大多在測原本的進場（等小節線、先走序）；新的進場另外測（檔尾）
+  p.show.direct = false;
+  p.show.stopBeat = false;
   edit(p);
   return p;
 };
@@ -381,7 +384,7 @@ test('applyParams 把每一路的音量推到 output', async () => {
   expect(f.lowpass.at(-1)).toBe(3500);
   expect(f.tones.at(-1)).toBe(2000);
   // 十四路都推到；預設關著的特別聲音是 0
-  expect(f.levels.size).toBe(14);
+  expect(f.levels.size).toBe(15);
   expect(f.levels.get('gong')).toBe(1);
   expect(f.levels.get('harp')).toBe(0);
   expect(f.levels.get('sprinkle')).toBe(0);
@@ -1184,4 +1187,35 @@ test('抄近路預設開：熱度過 l3，第 12 個小節線就進滿（完整�
     'man',
   ]);
   expect(freshRitualParams().show.quick).toBe(true);
+});
+
+test('第一筆直接進鼓（預設）：不經過序；第 12 個小節線進滿、之前停一拍；尖的一層只在滿', async () => {
+  const f = fake();
+  const seen: string[] = [];
+  const e: RitualEngine = new RitualEngine(freshRitualParams(), {
+    ...f.deps,
+    top: {
+      click: () => {},
+      clap: () => seen.push(`clap:${e.section}`),
+      metal: () => seen.push(`metal:${e.section}`),
+      hat: () => seen.push(`hat:${e.section}`),
+    },
+  });
+  await e.start();
+  e.setHeat(0.9);
+  e.onPlantStart(1, '押花樹');
+  const secs: (string | null)[] = [];
+  for (let b = 0; b < 13; b++) {
+    f.runBars(1);
+    secs.push(e.section);
+    e.penMove(0);
+  }
+  expect(secs).toEqual([...Array(8).fill('qi'), ...Array(4).fill('tui'), 'man']);
+  // 第一小節就是鼓型，不是「序」的每小節一下
+  expect(f.lows.filter((h) => h.bar === 0).length).toBeGreaterThanOrEqual(2);
+  // 進滿前的最後一拍沒有重擊；滿的第一下是重音
+  expect(f.lows.filter((h) => h.bar === 11 && h.s >= 12)).toEqual([]);
+  expect(f.lows.some((h) => h.bar === 12 && h.s === 0 && h.vel === 1)).toBe(true);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.every((x) => x.endsWith(':man'))).toBe(true);
 });
