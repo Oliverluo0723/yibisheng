@@ -12,7 +12,15 @@ import type { PlantInfo, SoundEngine, WitherEvent } from '../engine';
 import { HEAT_BUMP, Heat } from '../theory/heat';
 import { type BarResult, LayerMachine } from './layerMachine';
 import type { ExtraName, RitualParams, Toggle } from './params';
-import { backbeatAt, type Hit, type Layer, lowHits, PATTERNS, type PatternId } from './patterns';
+import {
+  backbeatAt,
+  type Hit,
+  type Layer,
+  lowHits,
+  PATTERNS,
+  type PatternId,
+  topAt,
+} from './patterns';
 import type { Section, ShowBar } from './show';
 import { treeNote } from './treePitch';
 import {
@@ -24,11 +32,14 @@ import {
   type MixName,
   type RitualClock,
   type RitualOutput,
+  type TopVoice,
   type TreeVoices,
 } from './types';
 
 export type RitualDeps = {
   hits: HitVoice;
+  /** 尖的一層與重擊起音的尖；沒給＝沒有這些聲音 */
+  top?: TopVoice;
   drone: DroneVoice;
   bed: BedVoice;
   trees: TreeVoices;
@@ -100,6 +111,8 @@ export class RitualEngine implements SoundEngine {
   private sentShow = { gainDb: 0, bright: 1 };
   /** 最後一次在畫（筆按著在動、放開一筆）的時間（ms）。植物自己在長不算 */
   private drawnAt = Number.NEGATIVE_INFINITY;
+  /** 這一筆的進場已經排了（等第一個小節線） */
+  private entryArmed = false;
 
   constructor(
     private readonly params: RitualParams,
@@ -179,7 +192,7 @@ export class RitualEngine implements SoundEngine {
       this.seeds.set(info.id, seed);
     }
     if (voice !== undefined) this.machine.plant(voice);
-    this.machine.stroke(aliveBefore);
+    if (!this.armEntry(aliveBefore)) this.machine.stroke(aliveBefore);
   }
 
   /**
@@ -274,6 +287,24 @@ export class RitualEngine implements SoundEngine {
 
   penUp(): void {
     this.closeThroat();
+    // 筆一放開就進場：04 要等收筆的筆鋒畫完（約 0.1–0.2 秒）才叫 onPlantStart，等它就晚了
+    this.armEntry(this.choir.aliveCount);
+  }
+
+  /**
+   * 第一筆直接進鼓：無聲時放開一筆，拍子從這一下重新起算，下一格就是第 0 小節第 0 格，
+   * 重擊馬上進來（不等小節線）。回傳有沒有接手這一筆的進場。同一筆的 penUp 與 onPlantStart 只算一次。
+   */
+  private armEntry(aliveBefore: number): boolean {
+    const p = this.params;
+    if (!p.show.enabled || !p.show.direct || p.forceLayer !== null) return false;
+    if (this.machine.layer !== 0 || !this.stopTick) return false;
+    if (this.entryArmed) return true;
+    this.entryArmed = true;
+    this.deps.clock.restart?.();
+    this.lastStep = null;
+    this.machine.stroke(aliveBefore);
+    return true;
   }
 
   /** 面板改了之後呼叫：音量推到每一路、低通、門檻、鎖層、型 */
@@ -288,7 +319,7 @@ export class RitualEngine implements SoundEngine {
     this.deps.trees.setTone(p.trees.toneHz);
     this.machine.opts = { ...p.layers };
     this.machine.force(p.forceLayer);
-    this.machine.setShow(p.show.enabled, p.show.quick);
+    this.machine.setShow(p.show.enabled, p.show.quick, p.show.direct);
     this.machine.setPattern(p.pattern);
     if (!p.extras.throat.enabled) this.closeThroat();
   }
@@ -309,6 +340,7 @@ export class RitualEngine implements SoundEngine {
       case 'sub':
       case 'harm':
       case 'backbeat':
+      case 'top':
       case 'drone':
       case 'bed':
       case 'trees':
@@ -351,11 +383,35 @@ export class RitualEngine implements SoundEngine {
     // 低頻重擊：body、sub、harm 的開關只管音量，不影響呼叫
     const lenMul = PATTERNS[this.machine.pattern].lenMul * p.hitLength;
     const semi = this.rootSemi;
-    for (const h of this.barHits) if (h.step === sixteenth) hits.low(time, h.vel, lenMul, semi);
-    if (this.barBackbeat && backbeatAt(layer, sixteenth) && p.backbeat.enabled) hits.backbeat(time);
+    const show = this.barState?.show ?? null;
+    // 進滿前停一拍：推的最後一小節最後一拍全部切掉，小節線砸回來
+    const stop =
+      !!show && p.show.stopBeat && show.section === 'tui' && show.pending === 3 && sixteenth >= 12;
+    if (stop && sixteenth === 12) this.deps.output.cut?.(time, time + beatSec);
+    const top = this.deps.top;
+    if (!stop) {
+      for (const h of this.barHits) {
+        if (h.step !== sixteenth) continue;
+        hits.low(time, h.vel, lenMul, semi);
+        top?.click(time, h.vel);
+      }
+      if (this.barBackbeat && backbeatAt(layer, sixteenth) && p.backbeat.enabled) {
+        hits.backbeat(time);
+      }
+    }
+    // 尖的一層：只在層 3（滿、破；鎖層 3）。破裡拍抽掉，金屬與細碎高音留著
+    if (top && layer === 3 && p.top.enabled) {
+      const t = topAt(this.barState?.phraseBar ?? 0, sixteenth);
+      if (t.clap > 0 && !show?.drop) top.clap(time, t.clap);
+      if (t.metal > 0) {
+        top.metal(time, t.metal);
+        if (t.roll) top.metal(time + beatSec / 8, t.metal * 0.6);
+      }
+      top.hat(time, t.hat);
+    }
 
     // 已決定要換層的那一小節（演出另外加破的最後一小節），最後一拍吸入（小節線切斷）
-    if (sixteenth === 12 && this.barState?.inhale && p.extras.inhale.enabled) {
+    if (sixteenth === 12 && !stop && this.barState?.inhale && p.extras.inhale.enabled) {
       extras.inhale(time, beatSec);
     }
 
@@ -364,7 +420,7 @@ export class RitualEngine implements SoundEngine {
       const i = HARP_STEPS.indexOf(at32);
       if (i >= 0) extras.harp(time, i);
     }
-    if (layer >= 2 && p.extras.sprinkle.enabled) {
+    if (layer >= 2 && !stop && p.extras.sprinkle.enabled) {
       const steps = layer === 3 ? SPRINKLE_FULL : SPRINKLE_STEPS;
       if (steps.includes(at32)) {
         const i = SPRINKLE_FULL.indexOf(at32) + SPRINKLE_FULL.length * ((bar >> 1) & 1);
@@ -375,7 +431,7 @@ export class RitualEngine implements SoundEngine {
     // 樹聲：演出裡跟著音樂停——無聲時不響、序時照留白預算最疏的走（§4.7）；
     // 演出關掉或鎖層時照原本，不看層：樹活著就響。層 3 不打留白的折
     const section = this.barState?.show?.section;
-    if (p.trees.enabled && section !== 'silent') {
+    if (p.trees.enabled && section !== 'silent' && !stop) {
       this.treeNotes(time, sixteenth, bar, section === 'xu' ? 0 : heat, layer);
     }
   }
@@ -388,6 +444,7 @@ export class RitualEngine implements SoundEngine {
   }
 
   private onBar(time: number, heat: number): void {
+    this.entryArmed = false;
     const prev = this.machine.layer;
     const r = this.machine.bar(heat, this.idle());
     this.barState = r;
@@ -417,7 +474,8 @@ export class RitualEngine implements SoundEngine {
     if (r.layer >= 1 && p.drone.enabled) drone.bar(time);
 
     // 往上換到層 2、層 3；演出另外在再起與換了一種植物時響
-    const up = r.changed && r.layer > prev && r.layer >= 2;
+    // 從無聲直接進場的那一下不響暗鑼（只要重擊）
+    const up = r.changed && r.layer > prev && r.layer >= 2 && prev !== 0;
     if ((up || s?.gong) && p.extras.gong.enabled) extras.gong(time);
 
     if (p.extras.breath.enabled) {

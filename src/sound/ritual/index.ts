@@ -8,6 +8,7 @@ import { Clock } from './audio/clock';
 import { Drone } from './audio/drone';
 import { Extras } from './audio/extras';
 import { Hits } from './audio/hits';
+import { Top } from './audio/top';
 import { SliceBank, Trees } from './audio/trees';
 import { RitualEngine } from './engine';
 import type { RitualParams } from './params';
@@ -45,6 +46,7 @@ type Graph = {
   bus: RitualBus;
   clock: Clock;
   hits: Hits;
+  top: Top;
   drone: Drone;
   bed: Bed;
   trees: Trees;
@@ -64,6 +66,7 @@ export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}):
       bus,
       clock: new Clock(),
       hits: new Hits(bus),
+      top: new Top(bus),
       drone: new Drone(bus, loader),
       bed: new Bed(bus, loader),
       trees: new Trees(bus, slices, voices),
@@ -76,6 +79,12 @@ export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}):
     hits: {
       low: (at, vel, lenMul, semi) => g?.hits.low(at, vel, lenMul, semi),
       backbeat: (at) => g?.hits.backbeat(at),
+    },
+    top: {
+      click: (at, vel) => g?.top.click(at, vel),
+      clap: (at, vel) => g?.top.clap(at, vel),
+      metal: (at, vel) => g?.top.metal(at, vel),
+      hat: (at, vel) => g?.top.hat(at, vel),
     },
     drone: {
       setOn: (on, at) => g?.drone.setOn(on, at),
@@ -105,6 +114,7 @@ export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}):
       now: () => g?.clock.now() ?? Tone.getContext().currentTime,
       start: (bpm) => g?.clock.start(bpm),
       setBpm: (bpm, at) => g?.clock.setBpm(bpm, at),
+      restart: () => g?.clock.restart(),
       everySixteenth: (fn) => (g ? g.clock.everySixteenth(fn) : () => {}),
     },
     output: {
@@ -125,6 +135,7 @@ export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}):
       setLowpass: (hz) => g?.bus.setLowpass(hz),
       setShow: (gainDb, bright, at, rampSec) => g?.bus.setShow(gainDb, bright, at, rampSec),
       setLevel: (name, v) => g?.bus.setLevel(name, v),
+      cut: (at, until) => g?.bus.cut(at, until),
       // 引擎的 dispose 只取消自己的拍子回呼；Transport 在這裡停下並重設，下一個引擎從第 0 格開始
       dispose: () => {
         const graph = g;
@@ -134,6 +145,7 @@ export function createRitualEngine(params: RitualParams, opts: RitualOpts = {}):
         graph.extras.dispose();
         graph.trees.dispose();
         graph.hits.dispose();
+        graph.top.dispose();
         graph.drone.dispose();
         graph.bed.dispose();
         graph.bus.dispose();

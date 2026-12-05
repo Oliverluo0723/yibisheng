@@ -89,9 +89,10 @@ export class LayerMachine {
   }
 
   /** 演出開關（面板）；下一個小節線生效。quick＝抄近路（熱度過 l3 就快點進滿，見 show.ts） */
-  setShow(on: boolean, quick = false): void {
+  setShow(on: boolean, quick = false, direct = false): void {
     this.showOn = on;
     this.show.quick = quick;
+    this.show.direct = direct;
   }
 
   /** 放開一筆的植物種類（演出用：換了一種植物是重音） */
@@ -178,10 +179,11 @@ export class LayerMachine {
       this.showLive = false;
       if (!this.entry) return this.show.idle();
       const { redraw } = this.entry;
-      this.current = 1;
       this.enterFromSilence(redraw);
       this.showLive = true;
-      return this.show.begin();
+      const first = this.show.begin();
+      this.current = first.layer;
+      return first;
     }
     if (!this.showLive) this.show.resume(this.current, this.phrase);
     const r = this.show.bar(h, this.opts, idle);

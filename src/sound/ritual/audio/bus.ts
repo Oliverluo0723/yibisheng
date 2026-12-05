@@ -9,6 +9,9 @@ const MAKEUP_DB = 5.5;
 /** 演出的明暗最暗乘到這裡（總低通 × 明暗不會低於 LOWPASS_MIN × 這個） */
 const BRIGHT_MIN = 0.1;
 
+/** 這幾路不過低通：敲擊的尖要出得來 */
+const OPEN: ReadonlySet<MixName> = new Set(['body', 'sub', 'harm', 'backbeat', 'top']);
+
 type Strip = {
   /** 乾聲 → input */
   dry: Tone.Gain;
@@ -43,6 +46,10 @@ export class RitualBus {
   private readonly makeup = new Tone.Gain(Tone.dbToGain(MAKEUP_DB));
   /** 演出的音量（ritual-show 設計 §4.1）：補償之後、limiter 之前，跟面板的主音量與靜音分開 */
   private readonly showGain = new Tone.Gain(1);
+  /** 不過低通的那一組（低頻重擊、反拍、尖的一層）：低通之後、飽和之前併進來 */
+  private readonly open = new Tone.Gain(1);
+  /** 進滿前停一拍：整個切掉 */
+  private readonly cutGain = new Tone.Gain(1);
   /** 面板的總低通（Hz）與演出的明暗：低通實際的頻率＝兩個相乘 */
   private panelHz = 3500;
   private bright = 1;
@@ -60,11 +67,13 @@ export class RitualBus {
       this.sat,
       this.comp,
       this.makeup,
+      this.cutGain,
       this.showGain,
       this.limiter,
       this.master,
       Tone.getDestination(),
     );
+    this.open.connect(this.satIn);
     this.tap = this.limiter;
     this.roomSend.connect(this.room);
     this.room.connect(this.input);
@@ -131,6 +140,15 @@ export class RitualBus {
     }
   }
 
+  /** 從 at 到 until 整個靜音，until 瞬間回來 */
+  cut(at: number, until: number): void {
+    const g = this.cutGain.gain;
+    g.setValueAtTime(1, at);
+    g.linearRampToValueAtTime(0, at + 0.006);
+    g.setValueAtTime(0, until - 0.001);
+    g.setValueAtTime(1, until);
+  }
+
   /** 主音量 0..1（limiter 之後，不改變壓縮的手感） */
   setVolume(v: number, rampSec = 0.1): void {
     const g = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
@@ -152,6 +170,8 @@ export class RitualBus {
     this.comp.dispose();
     this.makeup.dispose();
     this.showGain.dispose();
+    this.open.dispose();
+    this.cutGain.dispose();
     this.limiter.dispose();
     this.master.dispose();
   }
@@ -160,7 +180,7 @@ export class RitualBus {
     let s = this.strips.get(name);
     if (!s) {
       s = { dry: new Tone.Gain(1), wet: null };
-      s.dry.connect(this.input);
+      s.dry.connect(OPEN.has(name) ? this.open : this.input);
       this.strips.set(name, s);
     }
     return s;
